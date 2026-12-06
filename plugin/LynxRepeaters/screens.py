@@ -1172,6 +1172,9 @@ class RepeaterList(Screen):
         self._touched()
 
 
+WHERE_END = 1040      # the town and distance stop short of the EPG badge
+
+
 def _bar_skin(with_ppm):
     """The Lynx bar, with the PPM at its left end when it is shown (the
     text moves along to make room) and the magic eye at the right."""
@@ -1194,10 +1197,11 @@ def _bar_skin(with_ppm):
 """ + ppm + """
   <widget zPosition="1" name="call" position="%d,8" size="420,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="epg" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
-""" % (x, x + 430, 1140 - (x + 430), x, 1240 - x) + (
+""" % (x, x + 430, WHERE_END - (x + 430), x, 1240 - x) + (
         '<widget zPosition="1" name="eye" position="1670,10" size="110,110" alphatest="blend" pixmaps="%s"/>' % ",".join(EYE_PIXMAPS)
         if EYE_PIXMAPS else "") + """
 </screen>""")
@@ -1530,6 +1534,9 @@ class LynxBar(Screen):
         self["where"] = Label(beside)
         self["tech"] = Label(self._tech({}))
         self["signal"] = Label()
+        self["epg"] = Label(_("EPG"))      # a guide is there: the EPG key shows it (Justin, 6 Dec 2026)
+        self.epg_shown = True
+        self.onLayoutFinish.append(lambda: self._epg_badge(False))   # until a guide is seen
         self["hint"] = Label()
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
@@ -1681,7 +1688,7 @@ class LynxBar(Screen):
             else:
                 self[name].hide()
         x, f = (150 if show else 40), _factor()
-        for name, left, width in (("call", x, 420), ("where", x + 430, 1140 - (x + 430)), ("tech", x, 1240 - x)):
+        for name, left, width in (("call", x, 420), ("where", x + 430, WHERE_END - (x + 430)), ("tech", x, 1240 - x)):
             inst = self[name].instance
             if inst is not None:
                 inst.move(ePoint(int(round(left * f)), inst.position().y()))
@@ -1756,6 +1763,7 @@ class LynxBar(Screen):
             except Exception:
                 events = []
         now = int(time.time())
+        self._epg_badge(bool(events))
         self.guide_line = guide.now_next(events, now) if events else ""
         if not self.guide_line:
             self.guide_mode = False
@@ -1764,6 +1772,14 @@ class LynxBar(Screen):
             self._pop()
         if key:
             self.now_key = key
+
+    def _epg_badge(self, show):
+        if show != self.epg_shown:
+            self.epg_shown = show
+            if show:
+                self["epg"].show()
+            else:
+                self["epg"].hide()
 
     def _pop(self):
         """A new programme: if the bar is hidden, show it with now and next
