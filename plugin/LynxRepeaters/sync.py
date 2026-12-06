@@ -271,7 +271,7 @@ class SrtWatch(object):
     every SRT_PERIOD_S, and when the list opens if the last try is a minute
     old. Each try is a brief viewer at the hub, so not more often than that."""
     instance = None
-    SRT_PERIOD_S = 300
+    SRT_PERIOD_S = 1800             # Justin, 6 Dec 2026: every 30 minutes
     FRESH_S = 60
 
     def __init__(self, repeaters):
