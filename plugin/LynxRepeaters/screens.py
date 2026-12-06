@@ -1758,6 +1758,7 @@ class LynxBar(Screen):
         srt_guide.want(self.entry.get("srt_stream") if self.entry.get("via_srt") else None)
         if self.entry.get("via_srt"):
             if not waiting:
+                srt_guide.keep_up()
                 events = srt_guide.now_events()
         elif not (waiting or self.entry.get("via_stream")):
             try:
@@ -2086,7 +2087,9 @@ class LynxGuide(Screen):
             if not events:
                 self["list"].setList([("", _("Reading the guide from the stream..."), "")])
                 self["status"].setText(_("It takes up to half a minute; press EPG again to look."))
-                if srt_guide.tried and not srt_guide.reading:
+                got = srt_guide.guides.get(srt_guide.src) or {}
+                if (srt_guide.tried and not srt_guide.reading
+                        and (not got or (srt_guide.sid is not None and srt_guide.sid not in got))):
                     self["list"].setList([("", _("This repeater sends no programme guide."), "")])
                     self["status"].setText(_("A repeater sends one only if its transmitter is set up to."))
                 return

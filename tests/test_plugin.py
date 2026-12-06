@@ -987,9 +987,9 @@ def test_srt_guide_follows_the_stream():
     try:
         g = sync.SrtGuide()
 
-        def run(src, seconds):                 # a read, done at once
+        def run(src, seconds, quiet=None):     # a read, done at once
             g.reading = src
-            g._read(src, seconds)
+            g._read(src, seconds, quiet)
             g._check()
         g._start = run
         host = ("watch.lynx-datv.uk", 8890)
@@ -1007,10 +1007,21 @@ def test_srt_guide_follows_the_stream():
         assert [e["title"] for e in g.now_events()] == ["Still A"]
         g.want(p1)                             # left/right: at once
         assert [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
+        g.keep_up()                            # programme 1's schedule has something on: no read
+        assert seen == ["gb3jt", "gb3oo"]
+        # Programme 2's carousel: its now and next runs out; a short read for the
+        # new one (no sound to glitch), not more than every STALE_GAP_S.
+        g.want(p2)
+        g.keep_up(t0 + 3600 + 1)
+        assert seen == ["gb3jt", "gb3oo", "gb3jt"]
+        g.keep_up(t0 + 3600 + 5)
+        assert len(seen) == 3
+        g.want(p1)
         # A check while watching does not read beside the stream...
         g.read_at.clear()
+        n = len(seen)
         g.prefetch([p1])
-        assert seen == ["gb3jt", "gb3oo"]
+        assert len(seen) == n
         # ...but once the stream stops, the waiting read goes ahead.
         g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})
         assert not g.following() and g.now_events() == [] and seen[-1] == "gb3jt"

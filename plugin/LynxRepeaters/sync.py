@@ -174,6 +174,9 @@ class SrtGuide(object):
     FIRST_S = 35
     QUIET_S = 12               # stop once nothing new has come for this long
     FRESH_S = 25 * 60          # a guide read this recently is not read ahead again
+    SHORT_S = 8                # a now-and-next read
+    SHORT_QUIET_S = 3
+    STALE_GAP_S = 15           # not more often than this
 
     def __init__(self):
         SrtGuide.instance = self
@@ -183,6 +186,7 @@ class SrtGuide(object):
         self.guides = {}               # read sp -> {service id: {event id: event}}
         self.read_at = {}              # read sp -> when last read
         self.ahead = []                # streams to read ahead while nothing plays over SRT
+        self.stale_at = 0              # the last now-and-next read (keep_up)
         self.tried = False             # a read of src has finished
         self.reading = None            # the sp being read, or None
         self._result = None
@@ -233,8 +237,32 @@ class SrtGuide(object):
         services = self.guides.get(self.src) or {}
         if not services:
             return []
-        sid = self.sid if self.sid in services else min(services)
+        if self.sid is None:
+            sid = min(services)
+        elif self.sid in services:
+            sid = self.sid
+        else:
+            return []                      # this programme sends no guide
         return list(services[sid].values())
+
+    def keep_up(self, now=None):
+        """Each second while watching: if this programme's guide has run out
+        (programme 2's carousel sends now and next only, a still every 30 to
+        60 s), a short read for the new now and next. A programme that never
+        sent a guide is never read for. The carousel has no sound, so the
+        read cannot be heard; a full schedule (programme 1) never runs out."""
+        services = self.guides.get(self.src) or {}
+        if not self.sp or self.reading or not services:
+            return
+        if self.sid is not None and self.sid not in services:
+            return
+        now = now or time.time()
+        if any(e["begin"] <= now for e in self.now_events(now)):
+            return                         # something is on now: nothing to fetch
+        if time.time() - self.stale_at < self.STALE_GAP_S:
+            return
+        self.stale_at = time.time()
+        self._start(self.src, self.SHORT_S, self.SHORT_QUIET_S)
 
     def following(self):
         return self.sp is not None
@@ -242,17 +270,18 @@ class SrtGuide(object):
     def now_events(self, now=None):
         return guide.tidy(self.events, int(now or time.time()))
 
-    def _start(self, src, seconds):
+    def _start(self, src, seconds, quiet=None):
         if self._worker and self._worker.is_alive():
             return                         # one read at a time; _check starts the next
         self._result = None
         self.reading = src
-        self._worker = threading.Thread(target=self._read, args=(src, seconds))
+        self._worker = threading.Thread(target=self._read, args=(src, seconds, quiet or self.QUIET_S))
         self._worker.daemon = True
         self._worker.start()
         self.poll.start(POLL_MS, True)
 
-    def _read(self, src, seconds):         # worker thread: no Enigma2 calls here
+    def _read(self, src, seconds, quiet=None):   # worker thread: no Enigma2 calls here
+        quiet = quiet or self.QUIET_S
         r = eit.Reader()
         mark = [time.time(), 0]
 
@@ -260,7 +289,7 @@ class SrtGuide(object):
             n = sum(len(v) for v in r.services.values())
             if n != mark[1]:
                 mark[0], mark[1] = time.time(), n
-            return n and time.time() - mark[0] > self.QUIET_S
+            return n and time.time() - mark[0] > quiet
         try:
             ok = srt.read(src, seconds, r.feed, enough)
         except Exception as e:
