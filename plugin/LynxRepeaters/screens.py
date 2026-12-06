@@ -781,8 +781,15 @@ class RepeaterList(Screen):
 
     def _tuned(self, ref, sr_ks, error):
         self._red()
+        self._selected()               # yellow's label was blank while tuning: put it back
         e = self.tuning
         if not ref:
+            # Nothing on air, but the bar now belongs to this repeater, so its
+            # yellow plays this one's stream, not the last one's (Justin,
+            # 6 Dec 2026: GB3EN no signal, then GB3JT, and yellow did nothing).
+            self.watching = dict(e, locked_sr_ks=None)
+            if self.bar:
+                self.bar.set_entry(self.watching)
             self._say(_("%s: %s") % (e["call"], error))
             return
         self["status"].setText(_("Watching %s at %d kS/s") % (e["call"], sr_ks))
@@ -804,7 +811,7 @@ class RepeaterList(Screen):
         e = rows[i][0]
         if self.bar:
             self.bar.set_entry(dict(e, locked_sr_ks=None, pending=True))
-        if e.get("stream_only") or (was_stream and e.get("stream")):
+        if e.get("stream_only") or (was_stream and (e.get("srt") or e.get("stream"))):
             self.watch_stream()
         else:
             self.watch()
