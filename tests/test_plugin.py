@@ -965,34 +965,47 @@ def test_eit_from_the_stream():
 
 
 def test_srt_guide_follows_the_stream():
-    """SrtGuide reads the stream being played (stubbed here), keeps the
-    schedule between reads and stops with the stream."""
+    """SrtGuide reads the repeater's whole stream (stubbed here), so every
+    programme's guide is there when left/right changes programme; it keeps
+    them between reads, and stops with the stream."""
     from LynxRepeaters import srt, sync
     t0 = int(time.time()) // 3600 * 3600
-    evs = [(i, t0 + 3600 * i, 3600, b"Prog %d" % i) for i in range(3)]
-    data = b"".join(_ts_packets(_eit_section(2, evs)))
+    one = [(i, t0 + 3600 * i, 3600, b"Prog %d" % i) for i in range(3)]
+    two = [(50, t0, 3600, b"Still A")]
+    data = b"".join(_ts_packets(_eit_section(1, one)) + _ts_packets(_eit_section(2, two, table=0x4E)))
     seen = []
 
     def fake_read(sp, seconds, feed, enough=None):
-        seen.append(sp)
+        seen.append(sp[2])
+        if sp[2] == "gone":
+            return False
         feed(data)
         return True
     saved, srt.read = srt.read, fake_read
     try:
         g = sync.SrtGuide()
-        g._start = lambda seconds: g._read(g.sp, g.sid, seconds)
-        s = srt.stream("GB3JT", ("watch.lynx-datv.uk", 8890, "gb3jt-2"), 2)
-        g.want(s)
-        assert seen == [("watch.lynx-datv.uk", 8890, "gb3jt-2")] and g.sid == 2
+        g._start = lambda seconds: g._read(g.src, seconds)
+        host = ("watch.lynx-datv.uk", 8890)
+        p2 = srt.stream("GB3JT", host + ("gb3jt-2",), 2)
+        g.want(p2)
         g.reading = True
         g._check()
-        assert g.tried and [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
-        g.want(s)                                            # same stream: no new read
-        assert len(seen) == 1
+        assert seen == ["gb3jt"] and g.tried                 # the whole stream, not gb3jt-2
+        assert [e["title"] for e in g.now_events()] == ["Still A"]
+        g.want(srt.stream("GB3JT", host + ("gb3jt-1",), 1))  # left/right: at once, no read
+        assert seen == ["gb3jt"] and [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
+        g.want(p2)
+        assert seen == ["gb3jt"]
         g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})   # BATC: stop
         assert not g.following() and g.now_events() == []
-        g.want(s)                                            # back again: kept, a short read
-        assert [e["title"] for e in g.now_events()][:1] == ["Prog 0"] and g.tried and len(seen) == 2
+        g.want(p2)                                            # back again: kept, a short read
+        assert g.tried and len(seen) == 2 and g.now_events()
+        # No whole stream at the hub: the programme's own instead.
+        g.want(srt.stream("GB3XX", host + ("gone-1",), 1))
+        g.reading = True
+        g._result = (("watch.lynx-datv.uk", 8890, "gone"), False, {}, 0)
+        g._check()
+        assert seen[-1] == "gone-1" and g.src[2] == "gone-1"
     finally:
         srt.read = saved
         sync.SrtGuide.instance = None

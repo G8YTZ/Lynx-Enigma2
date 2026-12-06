@@ -15,6 +15,7 @@ from __future__ import absolute_import, division, print_function
 from .log import log
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -153,7 +154,12 @@ class SrtGuide(object):
     in a worker thread: the first read takes up to FIRST_S (Lynx-Tx's
     eitinject sends the week's schedule every 10 to 30 s), then a short one
     every AGAIN_S keeps now and next current. The events stay in between, so
-    now and next move on with the clock."""
+    now and next move on with the clock.
+
+    It reads the repeater's whole stream (gb3jt), not the programme being
+    watched (gb3jt-2): that carries every programme's guide, so all are kept
+    and left/right shows the next one's at once (Justin, 6 Dec 2026). If the
+    whole stream is not at the hub, the programme's own stream instead."""
     instance = None
     FIRST_S = 35
     QUIET_S = 12               # stop the first read once nothing new for this long
@@ -162,12 +168,12 @@ class SrtGuide(object):
 
     def __init__(self):
         SrtGuide.instance = self
-        self.sp = None                 # (host, port, name) being followed
+        self.sp = None                 # (host, port, name) being watched
+        self.src = None                # what is read: the whole stream, or sp
         self.sid = None                # service id wanted (programme number)
-        self.events = []
-        self.cache = {}                # (sp, sid) -> events: flicking P1/P2 keeps each guide
+        self.guides = {}               # read sp -> {service id: {event id: event}}
         self.read_at = 0
-        self.tried = False             # a first read has finished
+        self.tried = False             # a read of src has finished
         self.reading = False
         self._result = None
         self._worker = None
@@ -183,15 +189,26 @@ class SrtGuide(object):
         sid = stream.get("programme") if sp else None
         if sp == self.sp and sid == self.sid:
             return
-        # Back to a stream seen before (P1 to P2 and back, Justin, 6 Dec
-        # 2026): its guide at once, then a short read to bring it up to date.
-        cached = self.cache.get((sp, sid), [])
-        self.sp, self.sid, self.events, self.read_at = sp, sid, list(cached), 0
-        self.tried = bool(cached)
+        whole = (sp[0], sp[1], re.sub(r"-\d+$", "", sp[2])) if sp and sid else sp
+        same = whole == self.src or sp == self.src
+        self.sp, self.sid = sp, sid
+        if same:
+            return                         # another programme of the same stream: already read
+        self.src = whole
+        self.tried = whole in self.guides
+        self.read_at = 0
         self.timer.stop()
         if sp:
-            log("SRT guide: following %s%s" % (sp[2], " (%d events kept)" % len(cached) if cached else ""))
-            self._start(self.SHORT_S if cached else self.FIRST_S)
+            log("SRT guide: following %s via %s" % (sp[2], whole[2]))
+            self._start(self.SHORT_S if self.tried else self.FIRST_S)
+
+    @property
+    def events(self):
+        services = self.guides.get(self.src) or {}
+        if not services:
+            return []
+        sid = self.sid if self.sid in services else min(services)
+        return list(services[sid].values())
 
     def following(self):
         return self.sp is not None
@@ -209,13 +226,12 @@ class SrtGuide(object):
             return
         self._result = None
         self.reading = True
-        sp, sid = self.sp, self.sid
-        self._worker = threading.Thread(target=self._read, args=(sp, sid, seconds))
+        self._worker = threading.Thread(target=self._read, args=(self.src, seconds))
         self._worker.daemon = True
         self._worker.start()
         self.poll.start(POLL_MS, True)
 
-    def _read(self, sp, sid, seconds):    # worker thread: no Enigma2 calls here
+    def _read(self, src, seconds):         # worker thread: no Enigma2 calls here
         r = eit.Reader()
         mark = [time.time(), 0]
 
@@ -225,30 +241,37 @@ class SrtGuide(object):
                 mark[0], mark[1] = time.time(), n
             return n and time.time() - mark[0] > self.QUIET_S
         try:
-            ok = srt.read(sp, seconds, r.feed, enough)
+            ok = srt.read(src, seconds, r.feed, enough)
         except Exception as e:
             log("SRT guide: %s" % e)
             ok = False
-        self._result = (sp, sid, ok, r.events(sid), r.sections)
+        self._result = (src, ok, r.services, r.sections)
 
-    def _check(self):                     # Enigma2's thread
+    def _check(self):                      # Enigma2's thread
         if self._result is None:
             self.poll.start(POLL_MS, True)
             return
-        sp, sid, ok, events, sections = self._result
+        src, ok, services, sections = self._result
         self._result, self.reading = None, False
-        if sp != self.sp or sid != self.sid:
+        if src != self.src:
             return                         # moved on meanwhile
+        if not ok and self.sp and src != self.sp and not self.guides.get(src):
+            # No whole stream at the hub: read the programme's own.
+            log("SRT guide: no %s at the hub; reading %s" % (src[2], self.sp[2]))
+            self.src = self.sp
+            self._start(self.FIRST_S)
+            return
         self.tried = True
-        if events:
+        if services:
             # Keep what the schedule gave if a short read caught p/f only.
-            got = dict((e["id"], e) for e in self.events)
-            got.update((e["id"], e) for e in events)
-            self.events = list(got.values())
+            kept = self.guides.setdefault(src, {})
+            for sid, evs in services.items():
+                kept.setdefault(sid, {}).update(evs)
             self.read_at = time.time()
-            self.cache[(sp, sid)] = self.events
-        log("SRT guide: %s: %d events from %d sections%s" % (
-            sp[2], len(self.events), sections, "" if ok else " (no connection)"))
+        log("SRT guide: %s: %s from %d sections%s" % (
+            src[2], ", ".join("service %d %d events" % (k, len(v))
+                              for k, v in sorted((self.guides.get(src) or {}).items())) or "nothing",
+            sections, "" if ok else " (no connection)"))
         self.timer.start((self.AGAIN_S if self.events else 60) * 1000, True)
 
 
