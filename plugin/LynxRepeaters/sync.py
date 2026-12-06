@@ -165,6 +165,7 @@ class SrtGuide(object):
         self.sp = None                 # (host, port, name) being followed
         self.sid = None                # service id wanted (programme number)
         self.events = []
+        self.cache = {}                # (sp, sid) -> events: flicking P1/P2 keeps each guide
         self.read_at = 0
         self.tried = False             # a first read has finished
         self.reading = False
@@ -182,11 +183,15 @@ class SrtGuide(object):
         sid = stream.get("programme") if sp else None
         if sp == self.sp and sid == self.sid:
             return
-        self.sp, self.sid, self.events, self.read_at, self.tried = sp, sid, [], 0, False
+        # Back to a stream seen before (P1 to P2 and back, Justin, 6 Dec
+        # 2026): its guide at once, then a short read to bring it up to date.
+        cached = self.cache.get((sp, sid), [])
+        self.sp, self.sid, self.events, self.read_at = sp, sid, list(cached), 0
+        self.tried = bool(cached)
         self.timer.stop()
         if sp:
-            log("SRT guide: following %s" % sp[2])
-            self._start(self.FIRST_S)
+            log("SRT guide: following %s%s" % (sp[2], " (%d events kept)" % len(cached) if cached else ""))
+            self._start(self.SHORT_S if cached else self.FIRST_S)
 
     def following(self):
         return self.sp is not None
@@ -241,6 +246,7 @@ class SrtGuide(object):
             got.update((e["id"], e) for e in events)
             self.events = list(got.values())
             self.read_at = time.time()
+            self.cache[(sp, sid)] = self.events
         log("SRT guide: %s: %d events from %d sections%s" % (
             sp[2], len(self.events), sections, "" if ok else " (no connection)"))
         self.timer.start((self.AGAIN_S if self.events else 60) * 1000, True)

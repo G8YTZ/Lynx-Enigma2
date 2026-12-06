@@ -991,6 +991,8 @@ def test_srt_guide_follows_the_stream():
         assert len(seen) == 1
         g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})   # BATC: stop
         assert not g.following() and g.now_events() == []
+        g.want(s)                                            # back again: kept, a short read
+        assert [e["title"] for e in g.now_events()][:1] == ["Prog 0"] and g.tried and len(seen) == 2
     finally:
         srt.read = saved
         sync.SrtGuide.instance = None
