@@ -1197,7 +1197,7 @@ def _bar_skin(with_ppm):
 """ + ppm + """
   <widget zPosition="1" name="call" position="%d,8" size="420,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
-  <widget zPosition="1" name="epg" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="epg_badge" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
@@ -1534,7 +1534,7 @@ class LynxBar(Screen):
         self["where"] = Label(beside)
         self["tech"] = Label(self._tech({}))
         self["signal"] = Label()
-        self["epg"] = Label(_("EPG"))      # a guide is there: the EPG key shows it (Justin, 6 Dec 2026)
+        self["epg_badge"] = Label(_("EPG"))      # a guide is there: the EPG key shows it (Justin, 6 Dec 2026)
         self.epg_shown = True
         # A bound method: Enigma2 exec()s anything else in onLayoutFinish
         # as a string (Screen.createGUIScreen), and a lambda crashed the GUI.
@@ -1782,9 +1782,9 @@ class LynxBar(Screen):
         if show != self.epg_shown:
             self.epg_shown = show
             if show:
-                self["epg"].show()
+                self["epg_badge"].show()
             else:
-                self["epg"].hide()
+                self["epg_badge"].hide()
 
     def _pop(self):
         """A new programme: if the bar is hidden, show it with now and next
