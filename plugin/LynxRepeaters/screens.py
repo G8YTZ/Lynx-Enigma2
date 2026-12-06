@@ -1730,7 +1730,7 @@ class LynxBar(Screen):
             self["tech"].setText(self.notice_text or "")
             return
         if self.entry.get("via_stream"):
-            self["signal"].setText(_("BATC stream"))
+            self["signal"].setText(_("SRT stream") if self.entry.get("via_srt") else _("BATC stream"))
         else:
             db = signal(self.session)[0]
             self["signal"].setText(signal_text(self.session, self._margin(db)))
