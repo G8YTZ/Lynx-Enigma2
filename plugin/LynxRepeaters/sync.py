@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-from . import streams
+from . import srt, streams
 from .tuning import _timer
 
 FIRST_DELAY_MS = 60 * 1000
@@ -140,3 +140,70 @@ class StreamSync(object):
 
 def get():
     return StreamSync.instance or StreamSync()
+
+
+def get_srt():
+    from .repeaters import load
+    return SrtWatch.instance or SrtWatch(load())
+
+
+class SrtWatch(object):
+    """Which repeaters' SRT streams are live: each listed SRT stream tried
+    in a worker thread (a second or so when live, up to PROBE_S when not)
+    every SRT_PERIOD_S, and when the list opens if the last try is a minute
+    old. Each try is a brief viewer at the hub, so not more often than that."""
+    instance = None
+    SRT_PERIOD_S = 300
+    FRESH_S = 60
+
+    def __init__(self, repeaters):
+        SrtWatch.instance = self
+        self.repeaters = [r for r in repeaters if srt.spec(r)]
+        self.live = {}                 # callsign -> stream
+        self.checked = 0
+        self.listeners = []
+        self._result = None
+        self._worker = None
+        self.timer, self._tc = _timer(self.due)
+        self.poll, self._pc = _timer(self._check)
+
+    def start(self, delay_ms=30 * 1000):
+        if self.repeaters:
+            self.timer.start(delay_ms, True)
+
+    def due(self):
+        self.refresh()
+        self.timer.start(self.SRT_PERIOD_S * 1000, True)
+
+    def fresh(self):
+        return 0 <= time.time() - self.checked < self.FRESH_S
+
+    def refresh(self):
+        if not self.repeaters or (self._worker and self._worker.is_alive()):
+            return
+        self._result = None
+        self._worker = threading.Thread(target=self._probe)
+        self._worker.daemon = True
+        self._worker.start()
+        self.poll.start(POLL_MS, True)
+
+    def _probe(self):                  # worker thread: no Enigma2 calls here
+        try:
+            self._result = srt.live_streams(self.repeaters)
+        except Exception as e:
+            log("SRT check: %s" % e)
+            self._result = {}
+
+    def _check(self):                  # Enigma2's thread
+        if self._result is None:
+            self.poll.start(POLL_MS, True)
+            return
+        was = sorted(self.live)
+        self.live, self._result, self.checked = self._result, None, time.time()
+        if sorted(self.live) != was:
+            log("SRT live: %s" % (", ".join(sorted(self.live)) or "none"))
+        for fn in list(self.listeners):
+            try:
+                fn()
+            except Exception as e:
+                log("SRT listener: %s" % e)

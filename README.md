@@ -172,7 +172,7 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 
 **The list:**
 - **OK or green:** Watch the highlighted repeater on air. Lynx scans its one transponder and plays the programme it finds.
-- **Yellow:** Watch its BATC stream instead (repeaters marked LIVE).
+- **Yellow:** Watch it over the internet instead. Where the repeater has a live **SRT** stream (marked **SRT** in the list; GB3JT and GB3OO, from their Lynx-Edge), yellow plays that: the picture exactly as transmitted, in H.265, with both programmes in the stream. Otherwise it plays the BATC stream (repeaters marked **LIVE**). **MENU** offers the BATC stream as well when both are live, for its chat page.
 - **Blue:** Settings (see [Lynx's settings](#lynxs-settings)).
 - **0:** Update the LIVE markers now: asks BATC which streams are live, instead of waiting for the hourly check.
 - **MENU:** Every choice in one place, including watching on air while trying every symbol rate (for a listed rate that is wrong), updating the stream status, and **Leave Lynx**.
@@ -180,6 +180,7 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 - **Tuning by hand:** **MENU, Tune by hand**: type the frequency in MHz (1249, say) with the number keys and choose the symbol rate (1, 1.5, 2, 3 or 4 MS/s, or **Not sure: try them all**). **OK** or **green** watches it. To keep it, give it a name and press **yellow**: it goes at the top of the list as a preset, and **MENU** on a preset changes or deletes it. Presets are kept on the box and survive Lynx updates.
 - **EXIT or red** (**Stop** or **Close menu**): Stops a tune in progress, or takes you back to the picture. Left alone for 10 seconds while something is playing, the list goes back to the picture by itself.
 - **Stream only:** Repeaters on the BATC streamer but not on the UK list (DB0OZ Bremen, say) are at the end; OK or yellow watches them.
+- **SRT stream:** A repeater hidden from the list (off air, say) whose SRT stream is live is at the end too, marked **SRT stream**; OK or yellow watches it. Lynx checks the SRT streams when the list opens and every five minutes; **MENU, Check the SRT streams now** does it at once.
 - **A member's stream:** **MENU, Add a BATC stream by its name**: type the end of its address on the BATC streamer (for batc.org.uk/live/g4fre, that is g4fre). It goes at the top of the list as a preset, marked LIVE while it is streaming; OK watches it.
 
 **The Lynx bar,** while watching:

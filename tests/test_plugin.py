@@ -849,3 +849,37 @@ def test_no_pop_for_carousel_stills():
     assert not guide.worth_a_pop(stills, now)
     assert guide.worth_a_pop(show, now)
     assert not guide.worth_a_pop([], now)
+
+
+def test_srt_streams():
+    """Repeaters' SRT streams (Lynx-Edge public viewing, 6 Dec 2026): the
+    address built from checked parts, live ones only, players in order."""
+    from LynxRepeaters import srt
+    jt = next(r for r in DATA if r["call"] == "GB3JT")
+    sp = srt.spec(jt)
+    assert sp == ("watch.lynx-datv.uk", 8890, "gb3jt")
+    assert srt.url(sp) == "srt://watch.lynx-datv.uk:8890?streamid=read:gb3jt"
+    assert srt.spec({"srt": {"host": "evil host", "name": "gb3jt"}}) is None
+    assert srt.spec({"srt": {"host": "a.b", "name": "GB3JT&x=1"}}) is None
+    assert srt.spec({"srt": {"host": "a.b", "port": "nope", "name": "gb3jt"}}) is None
+    assert srt.spec({"call": "GB3XX"}) is None
+    live = srt.live_streams(DATA, probe_fn=lambda sp: sp[2] == "gb3jt")
+    assert list(live) == ["GB3JT"] and live["GB3JT"]["srt"] and live["GB3JT"]["name"] == "GB3JT"
+    # The Enigma2 service: colons escaped, as for the BATC streams.
+    from LynxRepeaters import streams
+    ref = streams.service_ref(live["GB3JT"], 5002)
+    assert ref == "5002:0:1:0:0:0:0:0:0:0:srt%3a//watch.lynx-datv.uk%3a8890?streamid=read%3agb3jt:GB3JT"
+    assert srt.player_chain("gstplayer") == [5001]
+    assert srt.player_chain()[-1] == 4097          # the box's own player always last
+
+
+def test_srt_probe_without_libsrt():
+    """No libsrt on the box: the probe says None (not known), never raises."""
+    from LynxRepeaters import srt
+    saved = list(srt._lib)
+    srt._lib[:] = [None]
+    try:
+        assert srt.probe(("watch.lynx-datv.uk", 8890, "gb3jt")) is None
+        assert srt.live_streams(DATA, probe_fn=srt.probe) == {}
+    finally:
+        srt._lib[:] = saved

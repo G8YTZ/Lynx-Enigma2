@@ -56,6 +56,10 @@ if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
     # decoder: without it a stream plays with no picture (a new box, 13 Nov 2026).
     opkg install enigma2-plugin-systemplugins-serviceapp gstplayer exteplayer3 \
         gstreamer1.0-plugin-dvbmediasink >/dev/null 2>&1 || true
+    # SRT for repeaters' Lynx-Edge streams (6 Dec 2026): the GStreamer plugin
+    # brings libsrt, which Lynx also uses to see whether a stream is live.
+    # On its own line, so an image without it still gets the players.
+    opkg install gstreamer1.0-plugins-bad-srt >/dev/null 2>&1 || true
 fi
 PLAYERS_OK=1
 if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then

@@ -55,6 +55,7 @@ def sessionstart(reason, session=None, **kwargs):
         s = sync.get()
         s.rewrite_bouquet()         # with the player in use now (ServiceApp may be new)
         s.start(15 * 1000)          # first BATC check (and clock) soon after boot
+        sync.get_srt().start()      # which repeaters' SRT streams are live
     if not screens.cfg.autostart.value:
         return
     from .tuning import _timer

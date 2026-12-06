@@ -37,7 +37,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import guide, repeaters, streams, sync
+from . import guide, repeaters, srt, streams, sync
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -539,6 +539,9 @@ class RepeaterList(Screen):
         self.checking = False             # an update asked for with 0 or MENU
         self.sync.listeners.append(self._streams_updated)
         self.onClose.append(lambda: self.sync.listeners.remove(self._streams_updated))
+        self.srt = sync.get_srt()
+        self.srt.listeners.append(self.refresh)
+        self.onClose.append(lambda: self.srt.listeners.remove(self.refresh))
         self.onLayoutFinish.append(self.refresh)
         self.onLayoutFinish.append(self._adopt_playing)
         self.welcome_timer, self._wlt = _timer(self._welcome_now)
@@ -546,6 +549,8 @@ class RepeaterList(Screen):
         self.onShown.append(self._welcome)
         if cfg.streams.value and self.sync.stale():
             self.sync.refresh()
+        if cfg.streams.value and not self.srt.fresh():
+            self.srt.refresh()
 
     def _playing(self):
         nav = self.session.nav
@@ -571,6 +576,7 @@ class RepeaterList(Screen):
             if not e:
                 continue                  # an LNB setting has put it out of reach
             e["stream"] = self._stream_for(e)
+            e["srt"] = None
             sr = "%d kS/s" % p["sr_ks"] if p["sr_ks"] else _("any")
             rows.append((e, _("Preset"), e["call"], "", "%g MHz" % p["freq_mhz"], sr, WHITE,
                          _("LIVE") if e["stream"] else ""))
@@ -580,11 +586,23 @@ class RepeaterList(Screen):
             sr = "%d kS/s" % o["sr_ks"] if o.get("sr_ks") else "? kS/s"
             colour = GREY if e["status"] != "on" else WHITE
             e["stream"] = self._stream_for(e)
+            e["srt"] = self._srt_for(e)
             rows.append((e, e["call"], e["town"], km, "%g MHz" % o["freq_mhz"], sr, colour,
-                         _("LIVE") if e["stream"] else ""))
+                         live_mark(e)))
+        # A repeater hidden (off air, say) whose SRT stream is live: at the end,
+        # as BATC's stream-only rows are (GB3JT, 6 Dec 2026: off air, on SRT).
+        shown_calls = set(e["call"] for e in self.entries)
+        if cfg.streams.value:
+            for r in self.data:
+                s = self.srt.live.get(r["call"])
+                if s and r["call"] not in shown_calls:
+                    shown_calls.add(r["call"])
+                    e = {"call": r["call"], "town": r.get("town", ""), "srt": s, "stream": self._stream_for(r),
+                         "stream_only": True, "srt_only": True, "km": None, "approx": False, "status": "on"}
+                    rows.append((e, e["call"], e["town"], "", _("SRT stream"), "", WHITE, _("SRT")))
         # Repeaters seen only on the BATC streamer, at the end of the list.
         if cfg.streams.value:
-            shown = [e["call"] for e in self.entries] + [p["stream"] for p in self.presets if p.get("stream")]
+            shown = list(shown_calls) + [p["stream"] for p in self.presets if p.get("stream")]
             for x in streams.stream_only(self.sync.streams, shown, cfg.all_streams.value):
                 e = dict(x, stream_only=True, km=None, approx=False, status="on")
                 live = streams.is_live(x["stream"])
@@ -619,6 +637,9 @@ class RepeaterList(Screen):
     def _stream_for(self, e):
         return streams.for_call(self.sync.streams, e["call"]) if cfg.streams.value else None
 
+    def _srt_for(self, e):
+        return self.srt.live.get(e["call"]) if cfg.streams.value else None
+
     def _current(self):
         cur = self["list"].getCurrent()
         return cur[0] if cur else None
@@ -639,6 +660,14 @@ class RepeaterList(Screen):
             self["live"].setText(_("Streaming now: OK or yellow to watch") if s.get("live")
                                  else _("Not in BATC's live list now: OK tries it anyway"))
             self["key_yellow"].setText(_("Watch stream") if not self.tuner.busy else "")
+            return
+        if e.get("srt_only"):
+            self["call"].setText(e["call"])
+            self["details"].setText("\n".join([e["town"], "", _("Not on air in the list, but its SRT"),
+                                               _("stream is live: the picture as"), _("transmitted, over the internet."),
+                                               "", e["srt"]["url"]]))
+            self["live"].setText(_("Streaming now over SRT: OK or yellow to watch"))
+            self["key_yellow"].setText(_("Watch SRT") if not self.tuner.busy else "")
             return
         if e.get("stream_only"):
             self["call"].setText(e["call"])
@@ -676,9 +705,18 @@ class RepeaterList(Screen):
             lines.append(_("Needs %s") % repeaters.BANDS[e["band"]][3])
         self["call"].setText(e["call"])
         self["details"].setText("\n".join(lines))
-        live = bool(e.get("stream")) and not self.tuner.busy
-        self["live"].setText(_("Streaming now on BATC: yellow to watch") if e.get("stream") else "")
-        self["key_yellow"].setText(_("Watch stream") if live else "")
+        self._stream_keys(e)
+
+    def _stream_keys(self, e):
+        """The live line and yellow's label: SRT when its stream is live,
+        else BATC (Justin, 6 Dec 2026)."""
+        busy = self.tuner.busy
+        if e.get("srt"):
+            self["live"].setText(_("Streaming now over SRT: yellow to watch"))
+            self["key_yellow"].setText(_("Watch SRT") if not busy else "")
+        else:
+            self["live"].setText(_("Streaming now on BATC: yellow to watch") if e.get("stream") else "")
+            self["key_yellow"].setText(_("Watch stream") if e.get("stream") and not busy else "")
 
     def _selected_manual(self, e):
         o = e["output"]
@@ -692,9 +730,7 @@ class RepeaterList(Screen):
             lines += ["", _("MENU to change or delete it")]
         self["call"].setText(e["call"])
         self["details"].setText("\n".join(lines))
-        live = bool(e.get("stream")) and not self.tuner.busy
-        self["live"].setText(_("Streaming now on BATC: yellow to watch") if e.get("stream") else "")
-        self["key_yellow"].setText(_("Watch stream") if live else "")
+        self._stream_keys(e)
 
     # Watching
 
@@ -902,17 +938,24 @@ class RepeaterList(Screen):
             return
         if w.get("via_stream"):
             return self.other_player()
-        if not w.get("stream"):
+        if not (w.get("stream") or w.get("srt")):
             self._say(_("%s is not streaming on BATC now") % w["call"])
             return
         self.watch_stream(plain_entry(w))
 
-    def watch_stream(self, entry=None):
+    def watch_stream(self, entry=None, batc=False):
+        """Yellow: the repeater's SRT stream when it is live, else its BATC
+        stream (Justin, 6 Dec 2026). batc: the BATC one regardless (MENU)."""
         e = entry or self._current()
-        if not e or not e.get("stream") or self.tuner.busy:
+        if not e or self.tuner.busy:
+            return
+        s = e.get("srt") if not batc else None
+        s = s or e.get("stream")
+        if not s:
             return
         self.stream_entry = e
-        self.players = streams.player_chain(cfg.player.value)
+        self.stream_play = s
+        self.players = (srt.player_chain if s.get("srt") else streams.player_chain)(cfg.player.value)
         self.player_i = 0
         self.auto_retried = False          # Lynx's own second try, once per stream
         self._play_stream()
@@ -924,12 +967,16 @@ class RepeaterList(Screen):
 
     def _play_stream(self):
         e = self.stream_entry
+        s = getattr(self, "stream_play", None) or e["stream"]
         self.stype = self.players[self.player_i]
-        self.session.nav.playService(eServiceReference(streams.service_ref(e["stream"], self.stype)))
+        self.session.nav.playService(eServiceReference(streams.service_ref(s, self.stype)))
         name = streams.PLAYER_NAMES.get(self.stype, self.stype)
-        self["status"].setText(_("Watching %s on the BATC streamer (%s)") % (e["call"], name))
-        self._show(dict(e, locked_sr_ks=None, via_stream=True, player=self.stype,
-                        other_player=len(self.players) > 1))
+        if s.get("srt"):
+            self["status"].setText(_("Watching %s over SRT (%s)") % (e["call"], name))
+        else:
+            self["status"].setText(_("Watching %s on the BATC streamer (%s)") % (e["call"], name))
+        self._show(dict(e, locked_sr_ks=None, via_stream=True, via_srt=bool(s.get("srt")),
+                        player=self.stype, other_player=len(self.players) > 1))
         self.diag_left = STREAM_DIAG_S
         self.diag_timer.start(1000, True)
 
@@ -972,16 +1019,24 @@ class RepeaterList(Screen):
             choices.append((_("Change preset %s") % e["call"], lambda: self.manual(e)))
             choices.append((_("Delete preset %s") % e["call"], lambda: self.delete_preset(e)))
         elif e and e.get("stream_only"):
-            choices.append((_("Watch %s on the BATC streamer") % e["call"], self.watch_stream))
+            if e.get("srt"):
+                choices.append((_("Watch %s over SRT") % e["call"], self.watch_stream))
+            if e.get("stream"):
+                choices.append((_("Watch %s on the BATC streamer") % e["call"],
+                                lambda: self.watch_stream(batc=True)))
         elif e:
             choices.append((_("Watch %s on air") % e["call"], self.watch))
+            if e.get("srt"):
+                choices.append((_("Watch %s over SRT") % e["call"], self.watch_stream))
             if e.get("stream"):
-                choices.append((_("Watch %s on the BATC streamer") % e["call"], self.watch_stream))
+                choices.append((_("Watch %s on the BATC streamer") % e["call"],
+                                lambda: self.watch_stream(batc=True)))
             choices.append((_("Watch %s, trying every symbol rate") % e["call"], self.hunt))
         choices.append((_("Tune by hand (frequency and symbol rate)"), self.manual))
         choices.append((_("Add a BATC stream by its name (a member's stream)"), self.add_stream))
         if cfg.streams.value:
             choices.append((_("Update the BATC stream status now (0)"), self.update_streams))
+            choices.append((_("Check the SRT streams now"), self.srt.refresh))
         choices.append((_("Programme guide (EPG)"), self.guide))
         choices.append((_("BATC chat: hide or report"), lambda: self.session.open(ChatSafety, self.chat)))
         choices.append((_("Settings"), self.settings))
@@ -1122,10 +1177,18 @@ BAR_SKIN = _bar_skin(False)
 BAR_SKIN_PPM = _bar_skin(True) if PPM_PIXMAPS else BAR_SKIN
 
 
+def live_mark(e):
+    """The list's LIVE column: SRT when the SRT stream is live, LIVE for a
+    BATC stream, else nothing."""
+    if e.get("srt"):
+        return _("SRT")
+    return _("LIVE") if e.get("stream") else ""
+
+
 def plain_entry(watching):
     """The list's row for what is being watched, without how it is watched."""
     return dict((k, v) for k, v in watching.items()
-                if k not in ("via_stream", "player", "other_player", "locked_sr_ks", "pending"))
+                if k not in ("via_stream", "via_srt", "player", "other_player", "locked_sr_ks", "pending"))
 
 
 def bar_hint(entry):
@@ -1135,7 +1198,7 @@ def bar_hint(entry):
         if entry.get("output"):
             return "  ".join(x for x in (_("GREEN on air"), swap, _("EXIT list")) if x)   # the hint is 410 px wide
         return "  ".join(x for x in (_("CH+/- next"), swap, _("EXIT list")) if x)
-    if entry.get("stream"):
+    if entry.get("srt") or entry.get("stream"):
         return _("YELLOW stream  CH+/- next  EXIT list")
     return _("CH+/- next   OK hide   EXIT list")
 

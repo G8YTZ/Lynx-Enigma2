@@ -247,7 +247,12 @@
      "codec": null,
      "source": "G8YTZ, 20 Oct 2026"
     }
-   ]
+   ],
+   "srt": {
+    "host": "watch.lynx-datv.uk",
+    "port": 8890,
+    "name": "gb3jt"
+   }
   },
   {
    "call": "GB3JV",
@@ -381,7 +386,12 @@
      "codec": "H.265",
      "source": "BATC wiki"
     }
-   ]
+   ],
+   "srt": {
+    "host": "watch.lynx-datv.uk",
+    "port": 8890,
+    "name": "gb3oo"
+   }
   },
   {
    "call": "GB3PV",
