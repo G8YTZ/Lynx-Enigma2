@@ -966,8 +966,10 @@ def test_eit_from_the_stream():
 
 def test_srt_guide_follows_the_stream():
     """SrtGuide reads the repeater's whole stream (stubbed here), so every
-    programme's guide is there when left/right changes programme; it keeps
-    them between reads, and stops with the stream."""
+    programme's guide is there when left/right changes programme. Guides are
+    read ahead while nothing plays over SRT (a read beside a playing stream
+    made its sound glitch, Justin, 6 Dec 2026); while one plays, only a
+    stream with no guide yet is read, once."""
     from LynxRepeaters import srt, sync
     t0 = int(time.time()) // 3600 * 3600
     one = [(i, t0 + 3600 * i, 3600, b"Prog %d" % i) for i in range(3)]
@@ -977,35 +979,51 @@ def test_srt_guide_follows_the_stream():
 
     def fake_read(sp, seconds, feed, enough=None):
         seen.append(sp[2])
-        if sp[2] == "gone":
-            return False
+        if sp[2] in ("gone", "gb3xx"):
+            return False if sp[2] == "gone" else True
         feed(data)
         return True
     saved, srt.read = srt.read, fake_read
     try:
         g = sync.SrtGuide()
-        g._start = lambda seconds: g._read(g.src, seconds)
+
+        def run(src, seconds):                 # a read, done at once
+            g.reading = src
+            g._read(src, seconds)
+            g._check()
+        g._start = run
         host = ("watch.lynx-datv.uk", 8890)
+        p1 = srt.stream("GB3JT", host + ("gb3jt-1",), 1)
         p2 = srt.stream("GB3JT", host + ("gb3jt-2",), 2)
+        oo = srt.stream("GB3OO", host + ("gb3oo",))
+        # Read ahead after a check, nothing playing: the whole streams, once each.
+        g.prefetch([p1, oo])
+        assert seen == ["gb3jt", "gb3oo"]
+        g.prefetch([p1, oo])                   # read recently: not again
+        assert seen == ["gb3jt", "gb3oo"]
+        # Watching: the guide is there at once, no read beside the stream.
         g.want(p2)
-        g.reading = True
-        g._check()
-        assert seen == ["gb3jt"] and g.tried                 # the whole stream, not gb3jt-2
+        assert seen == ["gb3jt", "gb3oo"] and g.tried
         assert [e["title"] for e in g.now_events()] == ["Still A"]
-        g.want(srt.stream("GB3JT", host + ("gb3jt-1",), 1))  # left/right: at once, no read
-        assert seen == ["gb3jt"] and [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
-        g.want(p2)
-        assert seen == ["gb3jt"]
-        g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})   # BATC: stop
-        assert not g.following() and g.now_events() == []
-        g.want(p2)                                            # back again: kept, a short read
-        assert g.tried and len(seen) == 2 and g.now_events()
+        g.want(p1)                             # left/right: at once
+        assert [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
+        # A check while watching does not read beside the stream...
+        g.read_at.clear()
+        g.prefetch([p1])
+        assert seen == ["gb3jt", "gb3oo"]
+        # ...but once the stream stops, the waiting read goes ahead.
+        g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})
+        assert not g.following() and g.now_events() == [] and seen[-1] == "gb3jt"
+        # A stream with no guide read yet: one read while it plays, then no more.
+        xx = srt.stream("GB3XX", host + ("gb3xx",))
+        g.want(xx)
+        assert seen[-1] == "gb3xx" and g.tried and g.now_events() == []
+        n = len(seen)
+        g.want(xx)
+        assert len(seen) == n
         # No whole stream at the hub: the programme's own instead.
-        g.want(srt.stream("GB3XX", host + ("gone-1",), 1))
-        g.reading = True
-        g._result = (("watch.lynx-datv.uk", 8890, "gone"), False, {}, 0)
-        g._check()
-        assert seen[-1] == "gone-1" and g.src[2] == "gone-1"
+        g.want(srt.stream("GB3YY", host + ("gone-1",), 1))
+        assert seen[-2:] == ["gone", "gone-1"] and g.src[2] == "gone-1"
     finally:
         srt.read = saved
         sync.SrtGuide.instance = None

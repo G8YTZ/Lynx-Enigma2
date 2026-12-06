@@ -147,37 +147,46 @@ def get_srt_guide():
     return SrtGuide.instance or SrtGuide()
 
 
+def _whole(sp, sid):
+    """The repeater's whole stream (gb3jt) for one programme's (gb3jt-2)."""
+    return (sp[0], sp[1], re.sub(r"-\d+$", "", sp[2])) if sp and sid else sp
+
+
 class SrtGuide(object):
-    """The programme guide of the SRT stream Lynx is playing, read by Lynx
+    """The programme guide of the repeaters' SRT streams, read by Lynx
     itself: Enigma2 reads EIT on air only (Justin, 6 Dec 2026: "No guide, a
-    BATC stream carries none" on SRT). A second, brief connection to the hub
-    in a worker thread: the first read takes up to FIRST_S (Lynx-Tx's
-    eitinject sends the week's schedule every 10 to 30 s), then a short one
-    every AGAIN_S keeps now and next current. The events stay in between, so
-    now and next move on with the clock.
+    BATC stream carries none" on SRT).
+
+    Reading takes a second connection to the hub for up to FIRST_S (Lynx-Tx's
+    eitinject sends the week's schedule every 10 to 30 s), and a second
+    connection while a stream plays made its sound glitch for those 20 s or
+    so (Justin, 6 Dec 2026). So the guides are read ahead, while nothing
+    plays over SRT: each live SRT stream after each SRT check (when the list
+    opens, and every 30 minutes), one at a time. While a stream plays, Lynx
+    reads only if it has no guide for it yet, once; now and next move on
+    with the clock from the schedule already read.
 
     It reads the repeater's whole stream (gb3jt), not the programme being
-    watched (gb3jt-2): that carries every programme's guide, so all are kept
-    and left/right shows the next one's at once (Justin, 6 Dec 2026). If the
-    whole stream is not at the hub, the programme's own stream instead."""
+    watched (gb3jt-2): that carries every programme's guide, so left/right
+    shows the next one's at once. If the whole stream is not at the hub, the
+    programme's own stream instead."""
     instance = None
     FIRST_S = 35
-    QUIET_S = 12               # stop the first read once nothing new for this long
-    AGAIN_S = 300
-    SHORT_S = 8
+    QUIET_S = 12               # stop once nothing new has come for this long
+    FRESH_S = 25 * 60          # a guide read this recently is not read ahead again
 
     def __init__(self):
         SrtGuide.instance = self
-        self.sp = None                 # (host, port, name) being watched
-        self.src = None                # what is read: the whole stream, or sp
+        self.sp = None                 # (host, port, name) being watched, or None
+        self.src = None                # what is read for it: the whole stream, or sp
         self.sid = None                # service id wanted (programme number)
         self.guides = {}               # read sp -> {service id: {event id: event}}
-        self.read_at = 0
+        self.read_at = {}              # read sp -> when last read
+        self.ahead = []                # streams to read ahead while nothing plays over SRT
         self.tried = False             # a read of src has finished
-        self.reading = False
+        self.reading = None            # the sp being read, or None
         self._result = None
         self._worker = None
-        self.timer, self._tc = _timer(self._due)
         self.poll, self._pc = _timer(self._check)
 
     def want(self, stream):
@@ -189,18 +198,35 @@ class SrtGuide(object):
         sid = stream.get("programme") if sp else None
         if sp == self.sp and sid == self.sid:
             return
-        whole = (sp[0], sp[1], re.sub(r"-\d+$", "", sp[2])) if sp and sid else sp
-        same = whole == self.src or sp == self.src
+        whole = _whole(sp, sid)
+        same = sp and (whole == self.src or sp == self.src)
         self.sp, self.sid = sp, sid
         if same:
             return                         # another programme of the same stream: already read
         self.src = whole
+        if not sp:
+            self._read_ahead()             # nothing over SRT now: carry on reading ahead
+            return
         self.tried = whole in self.guides
-        self.read_at = 0
-        self.timer.stop()
-        if sp:
-            log("SRT guide: following %s via %s" % (sp[2], whole[2]))
-            self._start(self.SHORT_S if self.tried else self.FIRST_S)
+        log("SRT guide: following %s via %s%s" % (sp[2], whole[2], " (read ahead)" if self.tried else ""))
+        if not self.tried and self.reading != whole:
+            self._start(whole, self.FIRST_S)
+
+    def prefetch(self, streams):
+        """After an SRT check: read the guides of these live streams ahead,
+        one at a time, while nothing plays over SRT."""
+        now = time.time()
+        for st in streams:
+            sp = srt.spec({"srt": _parts(st.get("url", ""))})
+            src = _whole(sp, st.get("programme"))
+            if src and now - self.read_at.get(src, 0) > self.FRESH_S and src not in self.ahead:
+                self.ahead.append(src)
+        self._read_ahead()
+
+    def _read_ahead(self):
+        if self.sp or self.reading or not self.ahead:
+            return
+        self._start(self.ahead.pop(0), self.FIRST_S)
 
     @property
     def events(self):
@@ -216,17 +242,12 @@ class SrtGuide(object):
     def now_events(self, now=None):
         return guide.tidy(self.events, int(now or time.time()))
 
-    def _due(self):
-        if self.sp:
-            self._start(self.SHORT_S if self.events else self.FIRST_S)
-
-    def _start(self, seconds):
+    def _start(self, src, seconds):
         if self._worker and self._worker.is_alive():
-            self.timer.start(5000, True)       # the last read is still going
-            return
+            return                         # one read at a time; _check starts the next
         self._result = None
-        self.reading = True
-        self._worker = threading.Thread(target=self._read, args=(self.src, seconds))
+        self.reading = src
+        self._worker = threading.Thread(target=self._read, args=(src, seconds))
         self._worker.daemon = True
         self._worker.start()
         self.poll.start(POLL_MS, True)
@@ -252,27 +273,29 @@ class SrtGuide(object):
             self.poll.start(POLL_MS, True)
             return
         src, ok, services, sections = self._result
-        self._result, self.reading = None, False
-        if src != self.src:
-            return                         # moved on meanwhile
-        if not ok and self.sp and src != self.sp and not self.guides.get(src):
-            # No whole stream at the hub: read the programme's own.
-            log("SRT guide: no %s at the hub; reading %s" % (src[2], self.sp[2]))
-            self.src = self.sp
-            self._start(self.FIRST_S)
-            return
-        self.tried = True
+        self._result, self.reading = None, None
+        if ok:
+            self.read_at[src] = time.time()
         if services:
-            # Keep what the schedule gave if a short read caught p/f only.
             kept = self.guides.setdefault(src, {})
             for sid, evs in services.items():
                 kept.setdefault(sid, {}).update(evs)
-            self.read_at = time.time()
         log("SRT guide: %s: %s from %d sections%s" % (
             src[2], ", ".join("service %d %d events" % (k, len(v))
                               for k, v in sorted((self.guides.get(src) or {}).items())) or "nothing",
             sections, "" if ok else " (no connection)"))
-        self.timer.start((self.AGAIN_S if self.events else 60) * 1000, True)
+        if src == self.src:
+            if not ok and self.sp and src != self.sp and not self.guides.get(src):
+                # No whole stream at the hub: read the programme's own.
+                log("SRT guide: no %s at the hub; reading %s" % (src[2], self.sp[2]))
+                self.src = self.sp
+                self._start(self.sp, self.FIRST_S)
+                return
+            self.tried = True
+        if self.sp and self.src not in self.guides and not self.tried and self.reading is None:
+            self._start(self.src, self.FIRST_S)   # began watching during a read ahead
+            return
+        self._read_ahead()
 
 
 def _parts(url):
@@ -365,6 +388,10 @@ class SrtWatch(object):
             self.timer.start(30 * 1000, True)
         if sorted(self.live) != was:
             log("SRT live: %s" % (", ".join(sorted(self.live)) or "none"))
+        try:
+            get_srt_guide().prefetch(list(self.live.values()))
+        except Exception as e:
+            log("SRT guide read ahead: %s" % e)
         for fn in list(self.listeners):
             try:
                 fn()
