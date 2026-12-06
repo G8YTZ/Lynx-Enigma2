@@ -1536,7 +1536,9 @@ class LynxBar(Screen):
         self["signal"] = Label()
         self["epg"] = Label(_("EPG"))      # a guide is there: the EPG key shows it (Justin, 6 Dec 2026)
         self.epg_shown = True
-        self.onLayoutFinish.append(lambda: self._epg_badge(False))   # until a guide is seen
+        # A bound method: Enigma2 exec()s anything else in onLayoutFinish
+        # as a string (Screen.createGUIScreen), and a lambda crashed the GUI.
+        self.onLayoutFinish.append(self._epg_hide)    # until a guide is seen
         self["hint"] = Label()
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
@@ -1772,6 +1774,9 @@ class LynxBar(Screen):
             self._pop()
         if key:
             self.now_key = key
+
+    def _epg_hide(self):
+        self._epg_badge(False)
 
     def _epg_badge(self, show):
         if show != self.epg_shown:
