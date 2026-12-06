@@ -172,7 +172,7 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 
 **The list:**
 - **OK or green:** Watch the highlighted repeater on air. Lynx scans its one transponder and plays the programme it finds.
-- **Yellow:** Watch it over the internet instead. Where the repeater has a live **SRT** stream (marked **SRT** in the list; GB3JT and GB3OO, from their Lynx-Edge), yellow plays that: the picture exactly as transmitted, in H.265. **Left/right** on the Lynx bar steps to the repeater's second programme (the stills carousel), as on air. Otherwise it plays the BATC stream (repeaters marked **LIVE**). **MENU** offers the BATC stream as well when both are live, for its chat page.
+- **Yellow:** Watch it over the internet instead. Where the repeater has a live **SRT** stream (marked **SRT** in the list; GB3JT and GB3OO, from their Lynx-Edge), yellow plays that: the picture exactly as transmitted, in H.265. **Left/right** on the Lynx bar steps to the repeater's second programme (the stills carousel), as on air, and **OK** and **EPG** show the repeater's guide, which Lynx reads from the stream itself (the full guide takes up to half a minute to arrive). Otherwise it plays the BATC stream (repeaters marked **LIVE**). **MENU** offers the BATC stream as well when both are live, for its chat page.
 - **Blue:** Settings (see [Lynx's settings](#lynxs-settings)).
 - **0:** Update the LIVE markers now: asks BATC which streams are live, instead of waiting for the hourly check.
 - **MENU:** Every choice in one place, including watching on air while trying every symbol rate (for a listed rate that is wrong), updating the stream status, and **Leave Lynx**.

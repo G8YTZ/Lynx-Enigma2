@@ -903,3 +903,94 @@ def test_srt_watch_keeps_a_stream_through_one_miss():
         w._check()
         assert ("GB3JT" in w.live) == expect
     sync.SrtWatch.instance = None
+
+
+def _eit_section(sid, events, table=0x50):
+    """An EIT section as eitinject sends one: events as (id, unix start,
+    seconds, title bytes)."""
+    import struct
+    from LynxRepeaters import eit
+
+    def bcd(n):
+        return ((n // 10) << 4) | (n % 10)
+    body = b""
+    for eid, begin, dur, title in events:
+        mjd, secs = 40587 + begin // 86400, begin % 86400
+        start = struct.pack(">H", mjd) + bytes(bytearray([bcd(secs // 3600), bcd(secs // 60 % 60), bcd(secs % 60)]))
+        d = bytes(bytearray([bcd(dur // 3600), bcd(dur // 60 % 60), bcd(dur % 60)]))
+        sed = b"eng" + bytes(bytearray([len(title)])) + title + b"\x00"
+        desc = b"\x4d" + bytes(bytearray([len(sed)])) + sed
+        body += struct.pack(">H", eid) + start + d + struct.pack(">H", 0x8000 | len(desc)) + desc
+    rest = struct.pack(">HBBBHHBB", sid, 0xC1, 0, 0, 1, 0xFF01, 0, table) + body
+    head = bytes(bytearray([table])) + struct.pack(">H", 0xF000 | (len(rest) + 4))
+    sec = head + rest
+    return sec + struct.pack(">I", eit.crc32_mpeg(sec))
+
+
+def _ts_packets(section, pid=0x12, cc=0):
+    out, data, first = [], b"\x00" + section, True
+    while data:
+        chunk, data = data[:184], data[184:]
+        chunk += b"\xff" * (184 - len(chunk))
+        head = bytes(bytearray([0x47, (0x40 if first else 0) | (pid >> 8), pid & 0xFF, 0x10 | (cc & 15)]))
+        out.append(head + chunk)
+        first, cc = False, cc + 1
+    return out
+
+
+def test_eit_from_the_stream():
+    """The guide in an SRT stream (6 Dec 2026): EIT sections gathered from
+    transport packets in any lump size, CRC checked, MJD/BCD times, DVB text
+    (UTF-8 marked 0x15), a section over two packets, others ignored."""
+    from LynxRepeaters import eit, guide
+    t0 = 1765055400                                          # 6 Dec 2025 21:10 UTC
+    evs = [(i, t0 + 3600 * i, 3600, ("\x15Programme %d – Café" % i).encode("utf-8")) for i in range(9)]
+    pkts = _ts_packets(_eit_section(1, evs))
+    assert len(pkts) > 1                                     # spans packets
+    bad = bytearray(_eit_section(2, evs[:1]))
+    bad[20] ^= 1                                             # CRC fails: ignored
+    other = _ts_packets(_eit_section(9, evs[:1]), pid=0x100)  # not the EIT PID
+    stream = b"".join(other + pkts + _ts_packets(bytes(bad), cc=len(pkts)))
+    r = eit.Reader()
+    for i in range(0, len(stream), 1316):
+        r.feed(stream[i:i + 1316][:700])
+        r.feed(stream[i:i + 1316][700:])
+    assert list(r.services) == [1] and r.sections == 1
+    got = guide.tidy(r.events(), t0 + 600)
+    assert [e["title"] for e in got][:2] == [u"Programme 0 – Café", u"Programme 1 – Café"]
+    assert got[0]["begin"] == t0 and got[0]["duration"] == 3600
+    assert r.events(7) == r.events(1)                         # unknown service: the lowest
+    assert eit.text(b"plain") == u"plain" and eit.text(b"\x05\xe7a") == u"ça"
+    assert eit.start_time(b"\xff" * 5) == 0
+
+
+def test_srt_guide_follows_the_stream():
+    """SrtGuide reads the stream being played (stubbed here), keeps the
+    schedule between reads and stops with the stream."""
+    from LynxRepeaters import srt, sync
+    t0 = int(time.time()) // 3600 * 3600
+    evs = [(i, t0 + 3600 * i, 3600, b"Prog %d" % i) for i in range(3)]
+    data = b"".join(_ts_packets(_eit_section(2, evs)))
+    seen = []
+
+    def fake_read(sp, seconds, feed, enough=None):
+        seen.append(sp)
+        feed(data)
+        return True
+    saved, srt.read = srt.read, fake_read
+    try:
+        g = sync.SrtGuide()
+        g._start = lambda seconds: g._read(g.sp, g.sid, seconds)
+        s = srt.stream("GB3JT", ("watch.lynx-datv.uk", 8890, "gb3jt-2"), 2)
+        g.want(s)
+        assert seen == [("watch.lynx-datv.uk", 8890, "gb3jt-2")] and g.sid == 2
+        g.reading = True
+        g._check()
+        assert g.tried and [e["title"] for e in g.now_events()] == ["Prog 0", "Prog 1", "Prog 2"]
+        g.want(s)                                            # same stream: no new read
+        assert len(seen) == 1
+        g.want({"name": "GB3JT", "url": "rtmp://x", "live": True})   # BATC: stop
+        assert not g.following() and g.now_events() == []
+    finally:
+        srt.read = saved
+        sync.SrtGuide.instance = None

@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-from . import srt, streams
+from . import eit, guide, srt, streams
 from .tuning import _timer
 
 FIRST_DELAY_MS = 60 * 1000
@@ -140,6 +140,124 @@ class StreamSync(object):
 
 def get():
     return StreamSync.instance or StreamSync()
+
+
+def get_srt_guide():
+    return SrtGuide.instance or SrtGuide()
+
+
+class SrtGuide(object):
+    """The programme guide of the SRT stream Lynx is playing, read by Lynx
+    itself: Enigma2 reads EIT on air only (Justin, 6 Dec 2026: "No guide, a
+    BATC stream carries none" on SRT). A second, brief connection to the hub
+    in a worker thread: the first read takes up to FIRST_S (Lynx-Tx's
+    eitinject sends the week's schedule every 10 to 30 s), then a short one
+    every AGAIN_S keeps now and next current. The events stay in between, so
+    now and next move on with the clock."""
+    instance = None
+    FIRST_S = 35
+    QUIET_S = 12               # stop the first read once nothing new for this long
+    AGAIN_S = 300
+    SHORT_S = 8
+
+    def __init__(self):
+        SrtGuide.instance = self
+        self.sp = None                 # (host, port, name) being followed
+        self.sid = None                # service id wanted (programme number)
+        self.events = []
+        self.read_at = 0
+        self.tried = False             # a first read has finished
+        self.reading = False
+        self._result = None
+        self._worker = None
+        self.timer, self._tc = _timer(self._due)
+        self.poll, self._pc = _timer(self._check)
+
+    def want(self, stream):
+        """Follow this stream's guide (a stream dict from srt.stream()), or
+        stop with None or a stream that is not SRT."""
+        sp = None
+        if stream and stream.get("srt"):
+            sp = srt.spec({"srt": _parts(stream.get("url", ""))})
+        sid = stream.get("programme") if sp else None
+        if sp == self.sp and sid == self.sid:
+            return
+        self.sp, self.sid, self.events, self.read_at, self.tried = sp, sid, [], 0, False
+        self.timer.stop()
+        if sp:
+            log("SRT guide: following %s" % sp[2])
+            self._start(self.FIRST_S)
+
+    def following(self):
+        return self.sp is not None
+
+    def now_events(self, now=None):
+        return guide.tidy(self.events, int(now or time.time()))
+
+    def _due(self):
+        if self.sp:
+            self._start(self.SHORT_S if self.events else self.FIRST_S)
+
+    def _start(self, seconds):
+        if self._worker and self._worker.is_alive():
+            self.timer.start(5000, True)       # the last read is still going
+            return
+        self._result = None
+        self.reading = True
+        sp, sid = self.sp, self.sid
+        self._worker = threading.Thread(target=self._read, args=(sp, sid, seconds))
+        self._worker.daemon = True
+        self._worker.start()
+        self.poll.start(POLL_MS, True)
+
+    def _read(self, sp, sid, seconds):    # worker thread: no Enigma2 calls here
+        r = eit.Reader()
+        mark = [time.time(), 0]
+
+        def enough():
+            n = sum(len(v) for v in r.services.values())
+            if n != mark[1]:
+                mark[0], mark[1] = time.time(), n
+            return n and time.time() - mark[0] > self.QUIET_S
+        try:
+            ok = srt.read(sp, seconds, r.feed, enough)
+        except Exception as e:
+            log("SRT guide: %s" % e)
+            ok = False
+        self._result = (sp, sid, ok, r.events(sid), r.sections)
+
+    def _check(self):                     # Enigma2's thread
+        if self._result is None:
+            self.poll.start(POLL_MS, True)
+            return
+        sp, sid, ok, events, sections = self._result
+        self._result, self.reading = None, False
+        if sp != self.sp or sid != self.sid:
+            return                         # moved on meanwhile
+        self.tried = True
+        if events:
+            # Keep what the schedule gave if a short read caught p/f only.
+            got = dict((e["id"], e) for e in self.events)
+            got.update((e["id"], e) for e in events)
+            self.events = list(got.values())
+            self.read_at = time.time()
+        log("SRT guide: %s: %d events from %d sections%s" % (
+            sp[2], len(self.events), sections, "" if ok else " (no connection)"))
+        self.timer.start((self.AGAIN_S if self.events else 60) * 1000, True)
+
+
+def _parts(url):
+    """srt://host:port?streamid=read:name back into the list's fields."""
+    try:
+        rest = url.split("://", 1)[1]
+        hp, q = rest.split("?", 1)
+        host, port = hp.rsplit(":", 1)
+        name = q.split("streamid=", 1)[1].split("&")[0]
+        if name.startswith("read:"):
+            name = name[5:]
+        return {"host": host, "port": int(port), "name": name}
+    except (IndexError, ValueError):
+        return {}
 
 
 def get_srt():

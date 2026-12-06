@@ -31,6 +31,7 @@ import os
 import re
 import socket
 import struct
+import time
 
 from .streams import PLAYERS, SERVICEAPP, GSTPLAYER, EXTEPLAYER3
 
@@ -148,6 +149,46 @@ def probe(sp, timeout_s=PROBE_S):
             return False                      # refused (no such stream) or no answer
         buf = ctypes.create_string_buffer(1500)
         return lib.srt_recvmsg(s, buf, 1500) > 0
+    finally:
+        lib.srt_close(s)
+
+
+def read(sp, seconds, feed, enough=None):
+    """Receive the stream for up to seconds, handing each packet's bytes to
+    feed; stops early once enough() says so. False if it could not connect
+    (or no libsrt). Blocks: call it from a thread. Each read is a second
+    viewer at the hub for those seconds."""
+    lib = _libsrt()
+    if lib is None:
+        return False
+    host, port, name = sp
+    try:
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+    except (socket.error, IndexError):
+        return False
+    sa = _SockAddrIn(socket.AF_INET, socket.htons(port), struct.unpack("=I", socket.inet_aton(addr))[0])
+    s = lib.srt_create_socket()
+    if s < 0:
+        return False
+    try:
+        sid = ("read:" + name).encode("ascii")
+        conn = ctypes.c_int(int(PROBE_S * 1000))
+        rcv = ctypes.c_int(2000)
+        lib.srt_setsockflag(s, SRTO_STREAMID, ctypes.c_char_p(sid), len(sid))
+        lib.srt_setsockflag(s, SRTO_CONNTIMEO, ctypes.byref(conn), ctypes.sizeof(conn))
+        lib.srt_setsockflag(s, SRTO_RCVTIMEO, ctypes.byref(rcv), ctypes.sizeof(rcv))
+        if lib.srt_connect(s, ctypes.byref(sa), ctypes.sizeof(sa)) < 0:
+            return False
+        buf = ctypes.create_string_buffer(1500)
+        end = time.time() + seconds
+        while time.time() < end:
+            n = lib.srt_recvmsg(s, buf, 1500)
+            if n <= 0:
+                break
+            feed(buf.raw[:n])
+            if enough is not None and enough():
+                break
+        return True
     finally:
         lib.srt_close(s)
 

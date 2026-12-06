@@ -1005,6 +1005,7 @@ class RepeaterList(Screen):
         else:
             self["status"].setText(_("Watching %s on the BATC streamer (%s)") % (e["call"], name))
         self._show(dict(e, locked_sr_ks=None, via_stream=True, via_srt=bool(s.get("srt")),
+                        srt_stream=s if s.get("srt") else None,
                         player=self.stype, other_player=len(self.players) > 1))
         self.diag_left = STREAM_DIAG_S
         self.diag_timer.start(1000, True)
@@ -1217,7 +1218,7 @@ def live_mark(e):
 def plain_entry(watching):
     """The list's row for what is being watched, without how it is watched."""
     return dict((k, v) for k, v in watching.items()
-                if k not in ("via_stream", "via_srt", "player", "other_player", "locked_sr_ks", "pending"))
+                if k not in ("via_stream", "via_srt", "srt_stream", "player", "other_player", "locked_sr_ks", "pending"))
 
 
 def bar_hint(entry):
@@ -1557,6 +1558,7 @@ class LynxBar(Screen):
         self.popped = False
         self.pop_timer, self._popc = _timer(self._pop_end)
         self.onClose.append(self.pop_timer.stop)
+        self.onClose.append(lambda: sync.get_srt_guide().want(None))
         self.timer, self._tc = _timer(self.update)
         self.onShown.append(self._start)
         self.onClose.append(self.timer.stop)
@@ -1739,9 +1741,16 @@ class LynxBar(Screen):
 
     def _guide(self, waiting):
         """The live now and next, read each second; pops the bar up when
-        the programme changes. Nothing on a stream or while tuning."""
+        the programme changes. On an SRT stream, the guide Lynx reads from
+        the stream itself (sync.SrtGuide); nothing on a BATC stream or while
+        tuning."""
         events = []
-        if not (waiting or self.entry.get("via_stream")):
+        srt_guide = sync.get_srt_guide()
+        srt_guide.want(self.entry.get("srt_stream") if self.entry.get("via_srt") else None)
+        if self.entry.get("via_srt"):
+            if not waiting:
+                events = srt_guide.now_events()
+        elif not (waiting or self.entry.get("via_stream")):
             try:
                 events = guide.from_live(self.session.nav.getCurrentService())
             except Exception:
@@ -2049,6 +2058,21 @@ class LynxGuide(Screen):
             self["title"].setText(_("Programme guide: %s") % name)
         sref = ref.toString() if ref else ""
         now = int(time.time())
+        srt_guide = sync.get_srt_guide()
+        if not sref.startswith("1:") and srt_guide.following():
+            # An SRT stream: the guide Lynx reads from the stream itself.
+            self.events = events = srt_guide.now_events(now)
+            if not events:
+                self["list"].setList([("", _("Reading the guide from the stream..."), "")])
+                self["status"].setText(_("It takes up to half a minute; press EPG again to look."))
+                if srt_guide.tried and not srt_guide.reading:
+                    self["list"].setList([("", _("This repeater sends no programme guide."), "")])
+                    self["status"].setText(_("A repeater sends one only if its transmitter is set up to."))
+                return
+            self["list"].setList([guide.columns(e, now) for e in events])
+            self["status"].setText(_("%d programmes in the guide, read from the SRT stream") % len(events))
+            self._selected()
+            return
         if not sref.startswith("1:"):
             # 4097, 5001, 5002: a stream player. BATC's streams carry no guide.
             self.events = []
