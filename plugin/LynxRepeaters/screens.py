@@ -584,9 +584,10 @@ class RepeaterList(Screen):
             o = e["output"]
             km = "" if e["km"] is None else ("%s%d km" % ("~" if e["approx"] else "", round(e["km"])))
             sr = "%d kS/s" % o["sr_ks"] if o.get("sr_ks") else "? kS/s"
-            colour = GREY if e["status"] != "on" else WHITE
             e["stream"] = self._stream_for(e)
             e["srt"] = self._srt_for(e)
+            # Off air but streaming: white, as it can be watched (Justin, 6 Dec 2026).
+            colour = GREY if e["status"] != "on" and not (e["srt"] or e["stream"]) else WHITE
             rows.append((e, e["call"], e["town"], km, "%g MHz" % o["freq_mhz"], sr, colour,
                          live_mark(e)))
         # A repeater hidden (off air, say) whose SRT stream is live: at the end,
@@ -1744,7 +1745,9 @@ class LynxBar(Screen):
 
     def _tech(self, p):
         if self.entry.get("via_stream"):
-            return "   ".join([_("Internet stream from the BATC streamer")] +
+            where = (_("Internet stream over SRT, as transmitted") if self.entry.get("via_srt")
+                     else _("Internet stream from the BATC streamer"))
+            return "   ".join([where] +
                                (["%dx%d" % p["size"]] if p.get("size") else []))
         # The supply Lynx puts up the cable (set by polarisation): real, unlike
         # the driver's echoed system, roll-off and FEC on this box.
