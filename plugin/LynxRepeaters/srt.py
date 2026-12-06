@@ -59,14 +59,24 @@ def spec(repeater):
     return host, port, name
 
 
+def programmes(repeater):
+    """How many programmes the repeater sends, each also on its own stream
+    named <name>-1, <name>-2 (Lynx-Edge v0.13.2, 6 Dec 2026)."""
+    try:
+        return max(1, min(8, int(repeater["srt"].get("programmes", 1))))
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return 1
+
+
 def url(sp):
     host, port, name = sp
     return "srt://%s:%d?streamid=read:%s" % (host, port, name)
 
 
-def stream(call, sp):
+def stream(call, sp, programme=None):
     """A stream in the shape streams.py uses, so the playing code is shared."""
-    return {"name": call, "key": sp[2], "url": url(sp), "srt": True, "live": True}
+    return {"name": call, "key": sp[2], "url": url(sp), "srt": True, "live": True,
+            "programme": programme}
 
 
 def player_chain(choice="auto"):
@@ -143,10 +153,27 @@ def probe(sp, timeout_s=PROBE_S):
 
 
 def live_streams(repeaters, probe_fn=probe):
-    """callsign -> stream, for every repeater whose SRT stream is live now."""
+    """callsign -> stream, for every repeater whose SRT stream is live now.
+    With several programmes, each one's own stream that is live, in order,
+    as the first's "programmes": left/right on the Lynx bar steps through
+    them, as on air (Justin, 6 Dec 2026). Without them at the hub (a name
+    it does not know is refused at once), the whole stream."""
     out = {}
     for r in repeaters:
         sp = spec(r)
-        if sp and probe_fn(sp):
-            out[r["call"]] = stream(r["call"], sp)
+        if not sp:
+            continue
+        progs = []
+        n = programmes(r)
+        if n > 1:
+            for k in range(1, n + 1):
+                psp = (sp[0], sp[1], "%s-%d" % (sp[2], k))
+                if probe_fn(psp):
+                    progs.append(stream(r["call"], psp, k))
+        if not progs and probe_fn(sp):
+            progs = [stream(r["call"], sp)]
+        if progs:
+            first = dict(progs[0])
+            first["programmes"] = progs
+            out[r["call"]] = first
     return out

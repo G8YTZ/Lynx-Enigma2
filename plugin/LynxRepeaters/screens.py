@@ -813,6 +813,9 @@ class RepeaterList(Screen):
         """From the Lynx bar's left/right: the next programme on the same
         repeater (a scan finds them all). Returns (number, how many) for
         what plays afterwards, or None when there is only one."""
+        w = self.watching
+        if w and w.get("via_srt") and not self.tuner.busy:
+            return self._srt_programme(by)
         progs = self.tuner.programmes
         if (len(progs) < 2 or self.tuner.busy or not self.watching
                 or self.watching.get("via_stream")):
@@ -824,6 +827,23 @@ class RepeaterList(Screen):
             i = (i + by) % len(progs)
             self.session.nav.playService(eServiceReference(progs[i]))
             log("programme %d of %d: %s" % (i + 1, len(progs), progs[i]))
+        return i + 1, len(progs)
+
+    def _srt_programme(self, by=0):
+        """Left/right on an SRT stream: the repeater's next programme, each
+        its own stream at the hub (gb3jt-1, gb3jt-2), as on air."""
+        play = getattr(self, "stream_play", None) or {}
+        progs = play.get("programmes") or []
+        if len(progs) < 2:
+            return None
+        i = getattr(self, "srt_prog_i", 0) % len(progs)
+        if by:
+            i = (i + by) % len(progs)
+            self.srt_prog_i = i
+            self.stream_play = dict(progs[i], programmes=progs)
+            self.auto_retried = False
+            self._play_stream()
+            log("SRT programme %d of %d: %s" % (i + 1, len(progs), progs[i]["url"]))
         return i + 1, len(progs)
 
     def _child_closed(self):
@@ -956,6 +976,7 @@ class RepeaterList(Screen):
             return
         self.stream_entry = e
         self.stream_play = s
+        self.srt_prog_i = 0
         self.players = (srt.player_chain if s.get("srt") else streams.player_chain)(cfg.player.value)
         self.player_i = 0
         self.auto_retried = False          # Lynx's own second try, once per stream

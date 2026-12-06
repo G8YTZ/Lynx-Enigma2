@@ -251,7 +251,8 @@
    "srt": {
     "host": "watch.lynx-datv.uk",
     "port": 8890,
-    "name": "gb3jt"
+    "name": "gb3jt",
+    "programmes": 2
    }
   },
   {
@@ -390,7 +391,8 @@
    "srt": {
     "host": "watch.lynx-datv.uk",
     "port": 8890,
-    "name": "gb3oo"
+    "name": "gb3oo",
+    "programmes": 2
    }
   },
   {

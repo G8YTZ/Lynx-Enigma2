@@ -865,10 +865,17 @@ def test_srt_streams():
     assert srt.spec({"call": "GB3XX"}) is None
     live = srt.live_streams(DATA, probe_fn=lambda sp: sp[2] == "gb3jt")
     assert list(live) == ["GB3JT"] and live["GB3JT"]["srt"] and live["GB3JT"]["name"] == "GB3JT"
+    assert len(live["GB3JT"]["programmes"]) == 1        # no per-programme streams: the whole one
+    # Per-programme streams at the hub: each live one, in order, programme 1 first.
+    live = srt.live_streams(DATA, probe_fn=lambda sp: sp[2] in ("gb3jt-1", "gb3jt-2"))
+    jt = live["GB3JT"]
+    assert jt["url"].endswith("read:gb3jt-1") and jt["programme"] == 1
+    assert [p["programme"] for p in jt["programmes"]] == [1, 2]
+    assert srt.programmes({"srt": {"programmes": "x"}}) == 1 and srt.programmes({}) == 1
     # The Enigma2 service: colons escaped, as for the BATC streams.
     from LynxRepeaters import streams
     ref = streams.service_ref(live["GB3JT"], 5002)
-    assert ref == "5002:0:1:0:0:0:0:0:0:0:srt%3a//watch.lynx-datv.uk%3a8890?streamid=read%3agb3jt:GB3JT"
+    assert ref == "5002:0:1:0:0:0:0:0:0:0:srt%3a//watch.lynx-datv.uk%3a8890?streamid=read%3agb3jt-1:GB3JT"
     assert srt.player_chain("gstplayer") == [5001]
     assert srt.player_chain()[-1] == 4097          # the box's own player always last
 
