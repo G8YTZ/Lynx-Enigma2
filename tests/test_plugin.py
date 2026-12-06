@@ -890,3 +890,16 @@ def test_srt_probe_without_libsrt():
         assert srt.live_streams(DATA, probe_fn=srt.probe) == {}
     finally:
         srt._lib[:] = saved
+
+
+def test_srt_watch_keeps_a_stream_through_one_miss():
+    """A stream that was live survives one missed check (yellow does not
+    flip to BATC on a lost packet), and goes on the second."""
+    from LynxRepeaters import sync
+    w = sync.SrtWatch([r for r in DATA if r["call"] == "GB3JT"])
+    s = {"name": "GB3JT", "url": "srt://x", "srt": True}
+    for result, expect in (({"GB3JT": s}, True), ({}, True), ({}, False), ({"GB3JT": s}, True)):
+        w._result = result
+        w._check()
+        assert ("GB3JT" in w.live) == expect
+    sync.SrtWatch.instance = None

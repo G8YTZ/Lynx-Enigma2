@@ -160,6 +160,7 @@ class SrtWatch(object):
         SrtWatch.instance = self
         self.repeaters = [r for r in repeaters if srt.spec(r)]
         self.live = {}                 # callsign -> stream
+        self.misses = {}               # callsign -> checks in a row it was not found
         self.checked = 0
         self.listeners = []
         self._result = None
@@ -199,7 +200,22 @@ class SrtWatch(object):
             self.poll.start(POLL_MS, True)
             return
         was = sorted(self.live)
-        self.live, self._result, self.checked = self._result, None, time.time()
+        found, self._result, self.checked = self._result, None, time.time()
+        # One missed check is not enough to drop a stream that was live: a
+        # lost packet or a slow answer would flip yellow back to BATC for five
+        # minutes. Keep it, and look again in half a minute.
+        live, again = dict(found), False
+        for call, s in self.live.items():
+            if call in found:
+                continue
+            self.misses[call] = self.misses.get(call, 0) + 1
+            if self.misses[call] < 2:
+                live[call], again = s, True
+        for call in found:
+            self.misses.pop(call, None)
+        self.live = live
+        if again:
+            self.timer.start(30 * 1000, True)
         if sorted(self.live) != was:
             log("SRT live: %s" % (", ".join(sorted(self.live)) or "none"))
         for fn in list(self.listeners):
