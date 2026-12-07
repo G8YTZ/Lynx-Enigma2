@@ -155,8 +155,8 @@ def probe(sp, timeout_s=PROBE_S):
 
 def read(sp, seconds, feed, enough=None):
     """Receive the stream for up to seconds, handing each packet's bytes to
-    feed; stops early once enough() says so. False if it could not connect
-    (or no libsrt). Blocks: call it from a thread. Each read is a second
+    feed; stops early once enough() says so. False if it could not connect,
+    received nothing, or there is no libsrt. Blocks: call it from a thread. Each read is a second
     viewer at the hub for those seconds."""
     lib = _libsrt()
     if lib is None:
@@ -181,14 +181,18 @@ def read(sp, seconds, feed, enough=None):
             return False
         buf = ctypes.create_string_buffer(1500)
         end = time.time() + seconds
+        got = False
         while time.time() < end:
             n = lib.srt_recvmsg(s, buf, 1500)
             if n <= 0:
                 break
+            got = True
             feed(buf.raw[:n])
             if enough is not None and enough():
                 break
-        return True
+        # A stream the hub knows but nobody is sending to connects and then
+        # sends nothing: that is no stream, not a stream with no guide.
+        return got
     finally:
         lib.srt_close(s)
 
