@@ -190,9 +190,28 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 - **Level:** In dBm on the line below. Uncalibrated, so good for comparing antenna positions; below about -77 dBm the tuner cannot tell any lower, and the margin is the better guide.
 - **CH+ and CH-** (or up and down): The next or previous repeater in the list, by the same route (on air or stream). Keep pressing to scroll; each press moves straight on.
 - **OK:** Hides or shows the bar.
-- **EPG:** The programme guide for the repeater you are watching, when it sends one (GB3OO does: now, next and the week ahead). Up and down move through it, with the details of each programme at the right; EPG again or EXIT closes it. Also from the list and from **MENU, Programme guide**. Just after a repeater starts sending a guide, only now and next may show: the rest arrives within the hour, or at once if you tune the repeater again. BATC streams carry no guide.
+- **The EPG badge:** A small red **EPG** beside the signal figure when the programme you are watching has a guide, on air or over SRT: press EPG.
+- **EPG:** The programme guide for the repeater you are watching, when it sends one (GB3OO does: now, next and the week ahead). Up and down move through it, with the details of each programme at the right; EPG again or EXIT closes it. Also from the list and from **MENU, Programme guide**. Just after a repeater starts sending a guide, only now and next may show: the rest arrives within the hour, or at once if you tune the repeater again. Over SRT the guide comes from the stream itself (see [Watching over SRT](#watching-over-srt)). BATC streams carry no guide.
 - **Green and yellow:** The same repeater the other way, without going back to the list: **green** watches it on air, **yellow** its BATC stream (when it is streaming). Yellow again on the stream swaps between gstplayer and exteplayer3.
 - **EXIT:** Back to the list.
+
+### Watching over SRT
+
+Some repeaters send their transmission over the internet too, through a [Lynx-Edge](https://github.com/G8YTZ/Lynx-Edge) Public viewing hub: GB3OO, and GB3JT (the development transmitter), at `watch.lynx-datv.uk`. Unlike the BATC streamer, SRT carries the transmission **exactly as sent**: the H.265 picture, every programme, the sound as transmitted and the programme guide. It needs the GStreamer SRT plugin, which the installer adds.
+
+![The list: SRT marks a repeater whose SRT stream is live](docs/images/srt-repeater-list.jpg)
+
+- **In the list:** **SRT** in the last column means the repeater's SRT stream is live; the panel says "Streaming now over SRT: yellow to watch". A repeater off air but streaming still shows, in white. **LIVE** is the BATC streamer, as before.
+- **Yellow:** Plays the SRT stream when it is live, otherwise the BATC stream. **MENU** offers the BATC stream as well, for its chat.
+- **Left and right:** The repeater's other programmes, as on air. GB3JT's second programme is an experimental 4K UHD (HEVC) channel, a carousel of stills.
+- **The guide:** Enigma2 reads a guide only on air, so Lynx reads it from the SRT stream itself, every programme's at once, ahead of time while nothing plays. The **EPG** badge, **OK** for now and next, and the **EPG** key then work as on air. On a repeater watched for the first time, give it half a minute.
+
+![Now and next on the Lynx bar, over SRT](docs/images/srt-now-and-next.jpg)
+
+![The programme guide, read from the SRT stream](docs/images/srt-programme-guide.jpg)
+
+- **How live is it:** Lynx checks which SRT streams are live when the list opens (if its last check is over a minute old) and every 30 minutes; **MENU, Check the SRT streams now** does it at once.
+- **Off the box:** The same streams play in VLC on a computer (`srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo`; `read:gb3jt-2` for GB3JT's UHD programme). VLC on an iPhone or iPad does not play SRT; Haivision Play Pro and Larix Player do.
 
 **Leaving Lynx:** Only through **MENU, Leave Lynx**, so a stray press never throws you out. What is playing carries on.
 
