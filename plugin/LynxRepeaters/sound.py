@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""The sound badge on the Lynx bar: what the programme's sound is (AC3,
-AAC, MP2...) and, when it is more than stereo, how many channels (5.1).
+"""The sound and video badges on the Lynx bar: what the programme's sound
+is (AC3, AAC, MP2...) and, when it is more than stereo, how many channels
+(5.1); and its video codec with the picture size (HEVC 4K, AVC HD).
 
 Two sources, no Enigma2 imports here:
   - Enigma2's own name for the playing sound track (from_description), live
@@ -24,6 +25,11 @@ _NAMES = (("AC3+", "E-AC3"), ("EAC3", "E-AC3"), ("E-AC3", "E-AC3"), ("DDP", "E-A
           ("MP2", "MP2"), ("L2", "MP2"), ("MPEG", "MP2"), ("LPCM", "PCM"), ("PCM", "PCM"),
           ("OPUS", "OPUS"), ("VORBIS", "VORBIS"), ("FLAC", "FLAC"))
 
+# Video stream types in the PMT, and Enigma2's own video type numbers
+# (iServiceInformation.sVideoType, the decoder's enum) for when no PMT was read.
+VIDEO_TYPES = {0x01: "MPEG1", 0x02: "MPEG2", 0x10: "MPEG4", 0x1B: "AVC", 0x24: "HEVC", 0x33: "VVC"}
+ENIGMA_VIDEO = {0: "MPEG2", 1: "AVC", 3: "VC1", 4: "MPEG4", 5: "VC1", 6: "MPEG1", 7: "HEVC"}
+
 # AC-3 acmod: full-range channels.
 _ACMOD = (2, 1, 2, 3, 3, 4, 4, 5)
 
@@ -45,6 +51,24 @@ def label(codec, channels=None):
     if channels and channels not in ("1.0", "2.0", "1+1"):
         return "%s %s" % (codec, channels)
     return codec
+
+
+def picture(height):
+    """The picture size as a badge word: 4K, HD, 720, SD."""
+    if not height:
+        return ""
+    if height >= 2000:
+        return "4K"
+    if height >= 1000:
+        return "HD"
+    if height >= 700:
+        return "720"
+    return "SD"
+
+
+def video_label(codec, height=None):
+    """The video badge: "HEVC 4K", "AVC HD", or just the codec or size."""
+    return " ".join(x for x in (codec, picture(height)) if x)
 
 
 def ac3_channels(b, i):
@@ -87,7 +111,7 @@ class Scanner(object):
     def __init__(self):
         self.pmts = {}            # PMT PID -> programme number
         self.audio = {}           # sound PID -> programme number
-        self.found = {}           # programme number -> {"codec", "channels"}
+        self.found = {}           # programme number -> {"codec", "channels", "pid", "video"}
 
     def feed(self, data):
         b = bytearray(data)
@@ -137,9 +161,15 @@ class Scanner(object):
             return
         end = min(s + 3 + (((p[s + 1] & 0x0F) << 8) | p[s + 2]) - 4, 188)
         i = s + 12 + (((p[s + 10] & 0x0F) << 8) | p[s + 11])
+        video = sound_done = None
         while i + 5 <= end:
             st, epid = p[i], ((p[i + 1] & 0x1F) << 8) | p[i + 2]
             n = ((p[i + 3] & 0x0F) << 8) | p[i + 4]
+            if video is None and st in VIDEO_TYPES:
+                video = VIDEO_TYPES[st]
+            if sound_done:
+                i += 5 + n
+                continue
             codec = STREAM_TYPES.get(st)
             if st == 0x06:
                 j = i + 5
@@ -147,15 +177,17 @@ class Scanner(object):
                     codec = codec or DESCRIPTORS.get(p[j])
                     j += 2 + p[j + 1]
             if codec:
-                old = self.found.get(prog) or {}
+                old = self.found.setdefault(prog, {})
                 if old.get("pid") != epid or old.get("codec") != codec:
                     # New, or changed (AAC to AC-3): the channels are read again.
                     for a in [a for a, q in self.audio.items() if q == prog]:
                         del self.audio[a]
                     self.audio[epid] = prog
-                    self.found[prog] = {"pid": epid, "codec": codec, "channels": None}
-                return                       # the first sound of the programme
+                    old.update(pid=epid, codec=codec, channels=None)
+                sound_done = True            # the first sound of the programme
             i += 5 + n
+        if video or prog in self.found:
+            self.found.setdefault(prog, {})["video"] = video
 
     def _frame(self, p, pos, prog):
         """A PES starting here: look for the first frame header after its header."""
@@ -163,7 +195,7 @@ class Scanner(object):
             return
         i = pos + 9 + p[pos + 8]
         info = self.found.get(prog)
-        if not info or info.get("channels"):
+        if not info or info.get("channels") or not info.get("codec"):
             return
         codec = info["codec"]
         while i < 186:

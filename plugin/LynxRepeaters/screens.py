@@ -1202,7 +1202,8 @@ class RepeaterList(Screen):
         self._touched()
 
 
-WHERE_END = 922       # the town and distance stop short of the sound and EPG badges
+WHERE_END = 806       # the town and distance stop short of the video, sound and EPG badges
+CALL_W = 330          # the large name (was 420): room for the badges (Justin, 8 Dec 2026)
 
 
 def _bar_skin(with_ppm):
@@ -1225,14 +1226,15 @@ def _bar_skin(with_ppm):
 <screen name="LynxBar" position="60,930" size="1800,130" backgroundColor="#00141414" flags="wfNoBorder">
   <eLabel position="0,0" size="12,130" backgroundColor="#00d0021b"/>
 """ + ppm + """
-  <widget zPosition="1" name="call" position="%d,8" size="420,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="call" position="%d,8" size="%d,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="vid_badge" position="816,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
   <widget zPosition="1" name="snd_badge" position="934,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
   <widget zPosition="1" name="epg_badge" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
-""" % (x, x + 430, WHERE_END - (x + 430), x, 1240 - x) + (
+""" % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), x, 1240 - x) + (
         '<widget zPosition="1" name="eye" position="1670,10" size="110,110" alphatest="blend" pixmaps="%s"/>' % ",".join(EYE_PIXMAPS)
         if EYE_PIXMAPS else "") + """
 </screen>""")
@@ -1570,10 +1572,14 @@ class LynxBar(Screen):
         # The sound: AC3, AC3 5.1, AAC, MP2... (Justin, 8 Dec 2026), on air and on streams.
         self["snd_badge"] = Label()
         self.snd_text = None
+        # The video: HEVC 4K, AVC HD... in place of the picture size on the second line.
+        self["vid_badge"] = Label()
+        self.vid_text = None
         # A bound method: Enigma2 exec()s anything else in onLayoutFinish
         # as a string (Screen.createGUIScreen), and a lambda crashed the GUI.
         self.onLayoutFinish.append(self._epg_hide)    # until a guide is seen
         self.onLayoutFinish.append(self._snd_hide)    # until the sound is known
+        self.onLayoutFinish.append(self._vid_hide)
         self["hint"] = Label()
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
@@ -1725,7 +1731,8 @@ class LynxBar(Screen):
             else:
                 self[name].hide()
         x, f = (150 if show else 40), _factor()
-        for name, left, width in (("call", x, 420), ("where", x + 430, WHERE_END - (x + 430)), ("tech", x, 1240 - x)):
+        for name, left, width in (("call", x, CALL_W), ("where", x + CALL_W + 10, WHERE_END - (x + CALL_W + 10)),
+                                  ("tech", x, 1240 - x)):
             inst = self[name].instance
             if inst is not None:
                 inst.move(ePoint(int(round(left * f)), inst.position().y()))
@@ -1767,6 +1774,7 @@ class LynxBar(Screen):
             self["hint"].setText(hint)
         p = {} if waiting else live(self.session)
         self.modcod = p
+        self._video(waiting, p)
         big, beside = title_text(self.entry, p)
         self["call"].setText(big)
         self["where"].setText(beside)
@@ -1817,6 +1825,42 @@ class LynxBar(Screen):
 
     def _snd_hide(self):
         self._snd_badge("")
+
+    def _vid_hide(self):
+        self._badge("vid", "")
+
+    def _video(self, waiting, p):
+        """The video badge: the codec from the stream's own tables where Lynx
+        has read them (the PPM tap on air, the guide reads over SRT), else
+        Enigma2's video type; the size from the decoder."""
+        if waiting:
+            self._badge("vid", "")
+            return
+        seen = {}
+        if self.entry.get("via_srt"):
+            seen = sync.get_srt_guide().sound_info()
+        elif self.meter and not self.entry.get("via_stream"):
+            seen = self.meter.sound_info()
+        codec = seen.get("video")
+        if not codec:
+            try:
+                from enigma import iServiceInformation
+                info = self.session.nav.getCurrentService().info()
+                codec = sound.ENIGMA_VIDEO.get(info.getInfo(iServiceInformation.sVideoType))
+            except Exception:
+                codec = None
+        size = p.get("size")
+        self._badge("vid", sound.video_label(codec, size[1] if size else None))
+
+    def _badge(self, which, text):
+        if text != getattr(self, which + "_text"):
+            setattr(self, which + "_text", text)
+            w = self[which + "_badge"]
+            w.setText(text)
+            if text:
+                w.show()
+            else:
+                w.hide()
 
     def _sound(self, waiting):
         """The sound badge: the codec Enigma2 or the stream player names for
@@ -1878,12 +1922,12 @@ class LynxBar(Screen):
         if self.entry.get("via_stream"):
             where = (_("Internet stream over SRT, as transmitted") if self.entry.get("via_srt")
                      else _("Internet stream from the BATC streamer"))
-            return "   ".join([where] +
-                               (["%dx%d" % p["size"]] if p.get("size") else []))
+            return where                   # the picture size is in the video badge
         # The supply Lynx puts up the cable (set by polarisation): real, unlike
         # the driver's echoed system, roll-off and FEC on this box.
         supply = _("LNB off") if cfg.supply.value == "off" else "LNB %s V" % cfg.supply.value
-        text = "%s   %s" % (tech_text(self.entry["output"]["freq_mhz"], p, self.entry["locked_sr_ks"]), supply)
+        text = "%s   %s" % (tech_text(self.entry["output"]["freq_mhz"], dict(p, size=None),
+                                     self.entry["locked_sr_ks"]), supply)
         dbm = level(self.session)
         if dbm is None:
             return text
