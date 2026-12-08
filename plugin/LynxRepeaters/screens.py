@@ -93,20 +93,56 @@ cfg.chat = ConfigYesNo(default=True)
 # Automatic only where the box shows the screen's EDID: the H11S does not
 # (/proc/stb/hdmi empty, no edid anywhere; Justin, 8 Dec 2026).
 DOLBY_AUTO = dolby.read_edid() is not None
-cfg.dolby = ConfigSelection(default="box", choices=[("box", _("As the box is set"))] + (
-    [("auto", _("Automatic, from what the screen accepts"))] if DOLBY_AUTO else []) + [
+# Stereo by default: it works on every TV and monitor (Justin, 8 Dec 2026:
+# "tell people to have their audio set to Stereo"). No "as the box is set":
+# Lynx sets the box's own setting, so it is done once and the box's menu agrees.
+cfg.dolby = ConfigSelection(default="downmix", choices=[
     ("downmix", _("Stereo: the box decodes it (TV, monitor)")),
-    ("passthrough", _("Passed on: an AV receiver decodes it"))])
+    ("passthrough", _("Passed on: an AV receiver decodes it"))] + (
+    [("auto", _("Automatic, from what the screen accepts"))] if DOLBY_AUTO else []))
+cfg.dolby_set = ConfigYesNo(default=False)     # set on the box once, after installing
+
+
+def _box_dolby(want):
+    """The box's own setting (Setup, Audio: AC3 downmix), so it lasts and the
+    box's menu shows the same; its notifier writes /proc/stb/audio/ac3. A
+    yes/no on some images, a choice on others."""
+    try:
+        c = config.av.downmix_ac3
+    except (AttributeError, KeyError):
+        return False
+    try:
+        c.value = (want == "downmix") if isinstance(c.value, bool) else want
+        c.save()
+        configfile.save()
+        return True
+    except Exception as e:
+        log("Dolby: the box's own setting: %s" % e)
+        return False
 
 
 def apply_dolby():
-    """Sets the box's Dolby output from Lynx's setting: at each picture and
-    when the setting is saved. Box-wide, as the box's own setting is."""
+    """Sets the box's Dolby output from Lynx's setting: when saved, once after
+    installing, and at each picture on Automatic (the screen may change).
+    Box-wide, as the box's own setting is."""
     try:
-        return dolby.apply(cfg.dolby.value, log)
+        want = dolby.apply(cfg.dolby.value, log)
+        if want:
+            _box_dolby(want)
+        return want
     except Exception as e:                  # never in the way of a picture
         log("Dolby: %s" % e)
         return None
+
+
+def dolby_first_time():
+    """Once, at the first start after installing: the box to Lynx's setting
+    (Stereo unless changed), so 5.1 repeaters are never silent on a TV."""
+    if not cfg.dolby_set.value:
+        apply_dolby()
+        cfg.dolby_set.value = True
+        cfg.dolby_set.save()
+        configfile.save()
 
 
 def video_signs(session):
@@ -803,7 +839,8 @@ class RepeaterList(Screen):
         self.watching = watching
         self._red()
         self.chat.follow(chat_room(watching, self.sync.streams))
-        apply_dolby()                  # Enigma2 can put its own back: each picture
+        if cfg.dolby.value == "auto":
+            apply_dolby()              # the screen may have changed
         if self.bar:
             self.bar.set_entry(watching)
         else:
@@ -1988,7 +2025,8 @@ class LynxSettings(ConfigListScreen, Screen):
         ConfigListScreen.__init__(self, items, session=session)
         if welcome:
             text = _("Welcome to Lynx. Enter your locator, so the list is sorted by distance, and switch on "
-                     "Open Lynx at start-up to come straight here whenever the box starts. Green saves.")
+                     "Open Lynx at start-up to come straight here whenever the box starts. Dolby sound is Stereo, for any TV; "
+                     "choose Passed on if the box feeds an AV receiver. Green saves.")
         else:
             text = _("Type the locator with the number keys, or press TEXT for an on-screen keyboard; "
                      "upper or lower case both work. LNB supply off also cuts power to a 19.2E dish on this tuner. "
@@ -2007,8 +2045,9 @@ class LynxSettings(ConfigListScreen, Screen):
 
     # Help for a setting that needs more than its name, shown while it is selected.
     HELP = {
-        "dolby": _("Repeaters sending 5.1 use Dolby (AC3). A TV or monitor that can't decode it stays silent: "
-                   "choose Stereo. An AV receiver can: choose Passed on, for true 5.1. Sets the whole box."
+        "dolby": _("Repeaters sending 5.1 use Dolby (AC3). Stereo works on every TV and monitor. With an AV "
+                   "receiver, choose Passed on for true 5.1; a TV or monitor that can't decode Dolby is then silent. "
+                   "This is the box's own audio setting too."
                    + (_(" Automatic asks the screen over HDMI what it accepts.") if DOLBY_AUTO else "")),
     }
 
