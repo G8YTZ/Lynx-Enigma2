@@ -37,7 +37,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import guide, repeaters, sound, srt, streams, sync
+from . import dolby, guide, repeaters, sound, srt, streams, sync
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -87,6 +87,24 @@ cfg.welcomed = ConfigYesNo(default=False)
 cfg.ppm = ConfigYesNo(default=True)
 # BATC's chat for what is playing, as bubbles on the picture (Justin, 2 Nov 2026).
 cfg.chat = ConfigYesNo(default=True)
+# Dolby (AC-3) sound: decoded to stereo by the box or passed on to an AV
+# receiver; "auto" from what the screen says it accepts (Justin, 8 Dec 2026:
+# AC-3 passed to his LG monitor was silence).
+cfg.dolby = ConfigSelection(default="box", choices=[
+    ("box", _("As the box is set")),
+    ("auto", _("Automatic, from what the screen accepts")),
+    ("downmix", _("Stereo: the box decodes it (TV, monitor)")),
+    ("passthrough", _("Passed on: an AV receiver decodes it"))])
+
+
+def apply_dolby():
+    """Sets the box's Dolby output from Lynx's setting: at each picture and
+    when the setting is saved. Box-wide, as the box's own setting is."""
+    try:
+        return dolby.apply(cfg.dolby.value, log)
+    except Exception as e:                  # never in the way of a picture
+        log("Dolby: %s" % e)
+        return None
 
 
 def video_signs(session):
@@ -783,6 +801,7 @@ class RepeaterList(Screen):
         self.watching = watching
         self._red()
         self.chat.follow(chat_room(watching, self.sync.streams))
+        apply_dolby()                  # Enigma2 can put its own back: each picture
         if self.bar:
             self.bar.set_entry(watching)
         else:
@@ -1918,6 +1937,7 @@ class LynxSettings(ConfigListScreen, Screen):
             getConfigListEntry(_("Lynx updates at start-up"), cfg.update_check),
             getConfigListEntry(_("PPM audio meter on the Lynx bar (RF only)"), cfg.ppm),
             getConfigListEntry(_("BATC chat on the picture"), cfg.chat),
+            getConfigListEntry(_("Dolby (AC3) sound"), cfg.dolby),
         ]
         ConfigListScreen.__init__(self, items, session=session)
         if welcome:
@@ -1928,6 +1948,8 @@ class LynxSettings(ConfigListScreen, Screen):
                      "upper or lower case both work. LNB supply off also cuts power to a 19.2E dish on this tuner. "
                      "Lynx-Enigma2 %s") % VERSION
         self["help"] = Label(text)
+        self.help_text = text
+        self["config"].onSelectionChanged.append(self._help)
         self["key_red"] = StaticText(_("Cancel"))
         self["key_green"] = StaticText(_("Save"))
         self["lynx_actions"] = ActionMap(["SetupActions", "ColorActions"], {
@@ -1937,6 +1959,18 @@ class LynxSettings(ConfigListScreen, Screen):
             "red": self.cancel,
         }, -2)
 
+    # Help for a setting that needs more than its name, shown while it is selected.
+    HELP = {
+        "dolby": _("Repeaters sending 5.1 use Dolby (AC3). A TV or monitor that can't decode it stays silent: "
+                   "choose Stereo. An AV receiver can: choose Passed on, for true 5.1. Automatic asks the screen "
+                   "over HDMI, where the box allows. Sets the whole box."),
+    }
+
+    def _help(self):
+        cur = self["config"].getCurrent()
+        key = "dolby" if cur and cur[1] is cfg.dolby else None
+        self["help"].setText(self.HELP.get(key, self.help_text))
+
     def save(self):
         loc = repeaters.clean_locator(cfg.locator.value)
         if loc and not repeaters.valid_locator(loc):
@@ -1945,6 +1979,7 @@ class LynxSettings(ConfigListScreen, Screen):
             return
         cfg.locator.value = loc
         player_changed = cfg.player.isChanged()
+        dolby_changed = cfg.dolby.isChanged()
         if cfg.supply.isChanged():
             from . import lnbpower
             if not lnbpower.apply(cfg.supply.value == "off") and cfg.supply.value == "off":
@@ -1956,6 +1991,8 @@ class LynxSettings(ConfigListScreen, Screen):
         configfile.save()
         if player_changed:
             sync.get().rewrite_bouquet()
+        if dolby_changed:
+            apply_dolby()
         self.close(True)
 
     def cancel(self):

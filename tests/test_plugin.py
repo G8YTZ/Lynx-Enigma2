@@ -1072,3 +1072,35 @@ def test_sound_badge():
     es2 = bytearray([0x0F, 0xE1, 0x02, 0xF0, 0x00])
     s.feed(_psi_packet(0x100, _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + es2)))
     assert s.info() == {"pid": 0x102, "codec": "AAC", "channels": None}
+
+
+def _edid(sads):
+    """A minimal EDID: base block and one CEA block listing these audio formats."""
+    base = bytearray(b"\x00\xff\xff\xff\xff\xff\xff\x00") + bytearray(120)
+    base[126] = 1
+    cea = bytearray(128)
+    cea[0], cea[1] = 0x02, 0x03
+    blocks = bytearray()
+    if sads is not None:
+        body = bytearray()
+        for fmt in sads:
+            body += bytearray([(fmt << 3) | 1, 0x07, 0x50])
+        blocks = bytearray([(1 << 5) | len(body)]) + body
+    cea[4:4 + len(blocks)] = blocks
+    cea[2] = 4 + len(blocks)
+    return bytes(base + cea)
+
+
+def test_dolby_choice():
+    """Dolby out of the HDMI (8 Dec 2026): Automatic passes AC-3 on to a
+    screen that lists it, decodes to stereo for one that doesn't, and leaves
+    the box alone when there is no EDID to tell."""
+    from LynxRepeaters import dolby
+    receiver, monitor = _edid([1, 2, 7]), _edid([1])
+    assert dolby.audio_formats(receiver) == set([1, 2, 7])
+    assert dolby.choose("auto", receiver) == "passthrough"
+    assert dolby.choose("auto", monitor) == "downmix"
+    assert dolby.choose("auto", _edid(None)) == "downmix"      # CEA block, no audio listed: PCM at most
+    assert dolby.choose("auto", None) is None
+    assert dolby.choose("auto", bytes(bytearray(b"\x00\xff\xff\xff\xff\xff\xff\x00") + bytearray(120))) is None
+    assert dolby.choose("downmix") == "downmix" and dolby.choose("box") is None
