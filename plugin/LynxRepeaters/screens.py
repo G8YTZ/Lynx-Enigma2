@@ -90,9 +90,11 @@ cfg.chat = ConfigYesNo(default=True)
 # Dolby (AC-3) sound: decoded to stereo by the box or passed on to an AV
 # receiver; "auto" from what the screen says it accepts (Justin, 8 Dec 2026:
 # AC-3 passed to his LG monitor was silence).
-cfg.dolby = ConfigSelection(default="box", choices=[
-    ("box", _("As the box is set")),
-    ("auto", _("Automatic, from what the screen accepts")),
+# Automatic only where the box shows the screen's EDID: the H11S does not
+# (/proc/stb/hdmi empty, no edid anywhere; Justin, 8 Dec 2026).
+DOLBY_AUTO = dolby.read_edid() is not None
+cfg.dolby = ConfigSelection(default="box", choices=[("box", _("As the box is set"))] + (
+    [("auto", _("Automatic, from what the screen accepts"))] if DOLBY_AUTO else []) + [
     ("downmix", _("Stereo: the box decodes it (TV, monitor)")),
     ("passthrough", _("Passed on: an AV receiver decodes it"))])
 
@@ -1962,8 +1964,8 @@ class LynxSettings(ConfigListScreen, Screen):
     # Help for a setting that needs more than its name, shown while it is selected.
     HELP = {
         "dolby": _("Repeaters sending 5.1 use Dolby (AC3). A TV or monitor that can't decode it stays silent: "
-                   "choose Stereo. An AV receiver can: choose Passed on, for true 5.1. Automatic asks the screen "
-                   "over HDMI, where the box allows. Sets the whole box."),
+                   "choose Stereo. An AV receiver can: choose Passed on, for true 5.1. Sets the whole box."
+                   + (_(" Automatic asks the screen over HDMI what it accepts.") if DOLBY_AUTO else "")),
     }
 
     def _help(self):
