@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 
-from . import eit, guide, srt, streams
+from . import eit, guide, sound, srt, streams
 from .tuning import _timer
 
 FIRST_DELAY_MS = 60 * 1000
@@ -185,6 +185,7 @@ class SrtGuide(object):
         self.sid = None                # service id wanted (programme number)
         self.guides = {}               # read sp -> {service id: {event id: event}}
         self.read_at = {}              # read sp -> when last read
+        self.sounds = {}               # read sp -> {service id: {"codec", "channels"}}
         self.ahead = []                # streams to read ahead while nothing plays over SRT
         self.stale_at = 0              # the last now-and-next read (keep_up)
         self.tried = False             # a read of src has finished
@@ -264,6 +265,16 @@ class SrtGuide(object):
         self.stale_at = time.time()
         self._start(self.src, self.SHORT_S, self.SHORT_QUIET_S)
 
+    def sound_info(self):
+        """{"codec", "channels"} of the watched programme's sound as last
+        read from the stream, or {}."""
+        found = self.sounds.get(self.src) or {}
+        if not found:
+            return {}
+        if self.sid is None:
+            return found[min(found)]
+        return found.get(self.sid, {})
+
     def following(self):
         return self.sp is not None
 
@@ -283,6 +294,7 @@ class SrtGuide(object):
     def _read(self, src, seconds, quiet=None):   # worker thread: no Enigma2 calls here
         quiet = quiet or self.QUIET_S
         r = eit.Reader()
+        sc = sound.Scanner()               # the sound badge's codec and channels, while we are here
         mark = [time.time(), 0]
 
         def enough():
@@ -291,17 +303,22 @@ class SrtGuide(object):
                 mark[0], mark[1] = time.time(), n
             return n and time.time() - mark[0] > quiet
         try:
-            ok = srt.read(src, seconds, r.feed, enough)
+            def feed(data):
+                r.feed(data)
+                sc.feed(data)
+            ok = srt.read(src, seconds, feed, enough)
         except Exception as e:
             log("SRT guide: %s" % e)
             ok = False
-        self._result = (src, ok, r.services, r.sections)
+        self._result = (src, ok, r.services, r.sections, sc.found)
 
     def _check(self):                      # Enigma2's thread
         if self._result is None:
             self.poll.start(POLL_MS, True)
             return
-        src, ok, services, sections = self._result
+        src, ok, services, sections, sounds = self._result
+        if sounds:
+            self.sounds[src] = dict((k, dict(v)) for k, v in sounds.items())
         self._result, self.reading = None, None
         if ok:
             self.read_at[src] = time.time()

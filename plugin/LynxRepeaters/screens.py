@@ -37,7 +37,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import guide, repeaters, srt, streams, sync
+from . import guide, repeaters, sound, srt, streams, sync
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -190,9 +190,10 @@ class DemuxTap(object):
     demux (as Enigma2's own recorder does) and fed to ffmpeg's standard
     input as they arrive: no 2.5 s lumps from the port 8001 server."""
 
-    def __init__(self, plan):
+    def __init__(self, plan, scanner=None):
         self.adapter, self.demux, self.pids = plan
         self.fd, self.running = None, False
+        self.scanner = scanner           # sound.Scanner: the sound badge's codec and channels
 
     def open(self):
         import fcntl
@@ -233,6 +234,8 @@ class DemuxTap(object):
                 if data:
                     out.write(data)
                     out.flush()
+                    if self.scanner is not None:
+                        self.scanner.feed(data)
         except (IOError, OSError, ValueError):
             pass                                     # ffmpeg gone, or the demux closed under us
         finally:
@@ -268,6 +271,7 @@ class PPMMeter(object):
         self.reader = Reader()
         self.proc, self.url, self.thread, self.failed_at, self.tries = None, None, None, None, 0
         self.tap, self.tap_failed = None, False
+        self.scanner = sound.Scanner()   # what the tap has seen of the sound
         import threading
         self.lock = threading.Lock()
 
@@ -304,7 +308,8 @@ class PPMMeter(object):
         from .ppm import command
         tap = None
         if source[0] == "tap" and not self.tap_failed:
-            tap = DemuxTap(source[1])
+            self.scanner = sound.Scanner()
+            tap = DemuxTap(source[1], self.scanner)
             try:
                 tap.open()
             except (IOError, OSError) as e:
@@ -335,6 +340,10 @@ class PPMMeter(object):
         self.thread = threading.Thread(target=self._read, args=(self.proc,))
         self.thread.daemon = True
         self.thread.start()
+
+    def sound_info(self):
+        """{"codec", "channels"} of the metered programme's sound, or {}."""
+        return self.scanner.info() if self.tap else {}
 
     def _read(self, proc):
         told = time.time()
@@ -1172,7 +1181,7 @@ class RepeaterList(Screen):
         self._touched()
 
 
-WHERE_END = 1040      # the town and distance stop short of the EPG badge
+WHERE_END = 922       # the town and distance stop short of the sound and EPG badges
 
 
 def _bar_skin(with_ppm):
@@ -1197,6 +1206,7 @@ def _bar_skin(with_ppm):
 """ + ppm + """
   <widget zPosition="1" name="call" position="%d,8" size="420,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="snd_badge" position="934,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
   <widget zPosition="1" name="epg_badge" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
@@ -1536,9 +1546,13 @@ class LynxBar(Screen):
         self["signal"] = Label()
         self["epg_badge"] = Label(_("EPG"))      # a guide is there: the EPG key shows it (Justin, 6 Dec 2026)
         self.epg_shown = True
+        # The sound: AC3, AC3 5.1, AAC, MP2... (Justin, 8 Dec 2026), on air and on streams.
+        self["snd_badge"] = Label()
+        self.snd_text = None
         # A bound method: Enigma2 exec()s anything else in onLayoutFinish
         # as a string (Screen.createGUIScreen), and a lambda crashed the GUI.
         self.onLayoutFinish.append(self._epg_hide)    # until a guide is seen
+        self.onLayoutFinish.append(self._snd_hide)    # until the sound is known
         self["hint"] = Label()
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
@@ -1722,6 +1736,7 @@ class LynxBar(Screen):
         prog = self.owner.programme() if self.owner and not self.entry.get("pending") else None
         waiting = self.entry.get("pending") or self.notice_text
         self._guide(waiting)
+        self._sound(waiting)
         if prog:
             self["hint"].setText(_("< > programme %d/%d   CH+/- next   EXIT list") % prog)
         else:
@@ -1778,6 +1793,42 @@ class LynxBar(Screen):
 
     def _epg_hide(self):
         self._epg_badge(False)
+
+    def _snd_hide(self):
+        self._snd_badge("")
+
+    def _sound(self, waiting):
+        """The sound badge: the codec Enigma2 or the stream player names for
+        the playing track (live, follows a change), with the channels read
+        from the stream itself when it agrees: the PPM's demux tap on air,
+        the guide reads over SRT."""
+        if waiting:
+            self._snd_badge("")
+            return
+        live = None
+        try:
+            tracks = self.session.nav.getCurrentService().audioTracks()
+            if tracks and tracks.getNumberOfTracks() > 0:
+                live = sound.from_description(tracks.getTrackInfo(tracks.getCurrentTrack()).getDescription())
+        except Exception:
+            live = None
+        seen = {}
+        if self.entry.get("via_srt"):
+            seen = sync.get_srt_guide().sound_info()
+        elif self.meter and not self.entry.get("via_stream"):
+            seen = self.meter.sound_info()
+        codec = live or seen.get("codec")
+        channels = seen.get("channels") if seen.get("codec") == codec else None
+        self._snd_badge(sound.label(codec, channels))
+
+    def _snd_badge(self, text):
+        if text != self.snd_text:
+            self.snd_text = text
+            self["snd_badge"].setText(text)
+            if text:
+                self["snd_badge"].show()
+            else:
+                self["snd_badge"].hide()
 
     def _epg_badge(self, show):
         if show != self.epg_shown:

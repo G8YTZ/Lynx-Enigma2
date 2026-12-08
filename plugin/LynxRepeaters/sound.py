@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""The sound badge on the Lynx bar: what the programme's sound is (AC3,
+AAC, MP2...) and, when it is more than stereo, how many channels (5.1).
+
+Two sources, no Enigma2 imports here:
+  - Enigma2's own name for the playing sound track (from_description), live
+    on air and through the stream players;
+  - the transport stream itself (Scanner): the PMT for the codec and the
+    first frame header for the channels. Fed by the PPM's demux tap on air
+    and by the guide reads over SRT.
+"""
+from __future__ import absolute_import, division, print_function
+
+# Stream types in the PMT, and the DVB descriptors that name the sound in a
+# stream of type 0x06 (private data, as DVB carries AC-3).
+STREAM_TYPES = {0x03: "MP2", 0x04: "MP2", 0x0F: "AAC", 0x11: "AAC", 0x81: "AC3", 0x87: "E-AC3"}
+DESCRIPTORS = {0x6A: "AC3", 0x7A: "E-AC3", 0x7B: "DTS", 0x7C: "AAC"}
+
+# Enigma2 and the stream players name tracks in several ways ("AC3", "AC3+",
+# "A_AC3", "MPEG", "AAC-HE", "A_MPEG/L3"...). Most specific first.
+_NAMES = (("AC3+", "E-AC3"), ("EAC3", "E-AC3"), ("E-AC3", "E-AC3"), ("DDP", "E-AC3"),
+          ("AC3", "AC3"), ("AC-3", "AC3"), ("A52", "AC3"), ("DOLBY", "AC3"),
+          ("AAC", "AAC"), ("MP4A", "AAC"), ("DTS", "DTS"), ("MP3", "MP3"), ("L3", "MP3"),
+          ("MP2", "MP2"), ("L2", "MP2"), ("MPEG", "MP2"), ("LPCM", "PCM"), ("PCM", "PCM"),
+          ("OPUS", "OPUS"), ("VORBIS", "VORBIS"), ("FLAC", "FLAC"))
+
+# AC-3 acmod: full-range channels.
+_ACMOD = (2, 1, 2, 3, 3, 4, 4, 5)
+
+
+def from_description(text):
+    """Enigma2's track description as a badge codec, or None."""
+    t = (text or "").upper().replace(" ", "")
+    for key, name in _NAMES:
+        if key in t:
+            return name
+    return None
+
+
+def label(codec, channels=None):
+    """The badge: "AC3", "AC3 5.1", "AAC"... Channels only when more than
+    stereo: stereo is what everyone expects."""
+    if not codec:
+        return ""
+    if channels and channels not in ("1.0", "2.0", "1+1"):
+        return "%s %s" % (codec, channels)
+    return codec
+
+
+def ac3_channels(b, i):
+    """Channels from an AC-3 or E-AC-3 frame header at b[i] (0x0B 0x77), as
+    "5.1", "2.0"..., or None."""
+    if len(b) < i + 8 or b[i] != 0x0B or b[i + 1] != 0x77:
+        return None
+    bsid = b[i + 5] >> 3
+    if bsid <= 10:                                   # AC-3
+        bits = (b[i + 6] << 8) | b[i + 7]
+        acmod, pos = bits >> 13, 13
+        if acmod & 1 and acmod != 1:
+            pos -= 2                                 # cmixlev
+        if acmod & 4:
+            pos -= 2                                 # surmixlev
+        if acmod == 2:
+            pos -= 2                                 # dsurmod
+        lfe = (bits >> (pos - 1)) & 1
+    elif bsid == 16:                                 # E-AC-3
+        acmod, lfe = (b[i + 4] >> 1) & 7, b[i + 4] & 1
+    else:
+        return None
+    if acmod == 0:
+        return "1+1"
+    return "%d.%d" % (_ACMOD[acmod], lfe)
+
+
+def adts_channels(b, i):
+    """Channels from an AAC ADTS header at b[i], or None."""
+    if len(b) < i + 4 or b[i] != 0xFF or b[i + 1] & 0xF6 != 0xF0:
+        return None
+    cfg = ((b[i + 2] & 1) << 2) | (b[i + 3] >> 6)
+    return {1: "1.0", 2: "2.0", 3: "3.0", 4: "4.0", 5: "5.0", 6: "5.1", 7: "7.1"}.get(cfg)
+
+
+class Scanner(object):
+    """Fed transport stream bytes: for each programme, its first sound's
+    codec (from the PMT) and channels (from the first frame header)."""
+
+    def __init__(self):
+        self.pmts = {}            # PMT PID -> programme number
+        self.audio = {}           # sound PID -> programme number
+        self.found = {}           # programme number -> {"codec", "channels"}
+
+    def feed(self, data):
+        b = bytearray(data)
+        for off in range(0, len(b) - 187, 188):
+            if b[off] == 0x47:
+                self._packet(b[off:off + 188])
+
+    def info(self, programme=None):
+        """{"codec", "channels"} for this programme (or the lowest), or {}."""
+        if not self.found:
+            return {}
+        if programme in self.found:
+            return self.found[programme]
+        if programme is None:
+            return self.found[min(self.found)]
+        return {}
+
+    def _packet(self, p):
+        pid = ((p[1] & 0x1F) << 8) | p[2]
+        start = p[1] & 0x40
+        afc = (p[3] >> 4) & 3
+        if not afc & 1:
+            return
+        pos = 4 + (1 + p[4] if afc & 2 else 0)
+        if pos >= 188:
+            return
+        if pid == 0 and start:
+            self._pat(p, pos + 1 + p[pos])
+        elif pid in self.pmts and start:
+            self._pmt(p, pos + 1 + p[pos], self.pmts[pid])
+        elif pid in self.audio and start:
+            self._frame(p, pos, self.audio[pid])
+
+    def _pat(self, p, s):
+        if s + 8 > 188 or p[s] != 0x00:
+            return
+        end = min(s + 3 + (((p[s + 1] & 0x0F) << 8) | p[s + 2]) - 4, 188)
+        i = s + 8
+        while i + 4 <= end:
+            prog = (p[i] << 8) | p[i + 1]
+            if prog:
+                self.pmts[((p[i + 2] & 0x1F) << 8) | p[i + 3]] = prog
+            i += 4
+
+    def _pmt(self, p, s, prog):
+        if s + 12 > 188 or p[s] != 0x02:
+            return
+        end = min(s + 3 + (((p[s + 1] & 0x0F) << 8) | p[s + 2]) - 4, 188)
+        i = s + 12 + (((p[s + 10] & 0x0F) << 8) | p[s + 11])
+        while i + 5 <= end:
+            st, epid = p[i], ((p[i + 1] & 0x1F) << 8) | p[i + 2]
+            n = ((p[i + 3] & 0x0F) << 8) | p[i + 4]
+            codec = STREAM_TYPES.get(st)
+            if st == 0x06:
+                j = i + 5
+                while j + 2 <= min(i + 5 + n, end):
+                    codec = codec or DESCRIPTORS.get(p[j])
+                    j += 2 + p[j + 1]
+            if codec:
+                old = self.found.get(prog) or {}
+                if old.get("pid") != epid or old.get("codec") != codec:
+                    # New, or changed (AAC to AC-3): the channels are read again.
+                    for a in [a for a, q in self.audio.items() if q == prog]:
+                        del self.audio[a]
+                    self.audio[epid] = prog
+                    self.found[prog] = {"pid": epid, "codec": codec, "channels": None}
+                return                       # the first sound of the programme
+            i += 5 + n
+
+    def _frame(self, p, pos, prog):
+        """A PES starting here: look for the first frame header after its header."""
+        if pos + 9 > 188 or p[pos] != 0 or p[pos + 1] != 0 or p[pos + 2] != 1:
+            return
+        i = pos + 9 + p[pos + 8]
+        info = self.found.get(prog)
+        if not info or info.get("channels"):
+            return
+        codec = info["codec"]
+        while i < 186:
+            ch = None
+            if codec in ("AC3", "E-AC3"):
+                ch = ac3_channels(p, i)
+            elif codec == "AAC":
+                ch = adts_channels(p, i)
+            if ch:
+                info["channels"] = ch
+                return
+            i += 1

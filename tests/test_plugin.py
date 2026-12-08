@@ -1038,3 +1038,37 @@ def test_srt_guide_follows_the_stream():
     finally:
         srt.read = saved
         sync.SrtGuide.instance = None
+
+
+def _psi_packet(pid, section):
+    body = bytearray([0x47, 0x40 | (pid >> 8), pid & 0xFF, 0x10, 0x00]) + section
+    return bytes(body + bytearray([0xFF] * (188 - len(body))))
+
+
+def _section(table, ext, payload):
+    n = 5 + len(payload) + 4
+    return bytearray([table, 0xB0 | (n >> 8), n & 0xFF, ext >> 8, ext & 0xFF, 0xC1, 0, 0]) + payload + bytearray(4)
+
+
+def test_sound_badge():
+    from LynxRepeaters import sound
+    pat = _section(0x00, 1, bytearray([0, 1, 0xE1, 0x00]))                       # programme 1, PMT 0x100
+    es = bytearray([0x06, 0xE1, 0x02, 0xF0, 0x03, 0x6A, 0x01, 0x00])               # AC-3 in private data
+    pmt = _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + es)
+    # A PES with an AC-3 frame: acmod 7 (3/2), cmixlev, surmixlev, lfeon 1: 5.1.
+    pes = bytearray([0, 0, 1, 0xBD, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1])
+    frame = bytearray([0x0B, 0x77, 0, 0, 0x1C, 0x40, 0xE1, 0x00])
+    body = bytearray([0x47, 0x41, 0x02, 0x10]) + pes + frame
+    audio = bytes(body + bytearray([0xFF] * (188 - len(body))))
+    s = sound.Scanner()
+    s.feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt) + audio)
+    assert s.info() == {"pid": 0x102, "codec": "AC3", "channels": "5.1"}
+    assert sound.label("AC3", "5.1") == "AC3 5.1"
+    assert sound.label("AAC", "2.0") == "AAC"
+    assert sound.from_description("AC3+") == "E-AC3"
+    assert sound.from_description("A_MPEG/L3") == "MP3"
+    assert sound.from_description("MPEG") == "MP2"
+    # The same PID turning into AAC (Lynx-Tx's format switch): codec follows, channels read again.
+    es2 = bytearray([0x0F, 0xE1, 0x02, 0xF0, 0x00])
+    s.feed(_psi_packet(0x100, _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + es2)))
+    assert s.info() == {"pid": 0x102, "codec": "AAC", "channels": None}
