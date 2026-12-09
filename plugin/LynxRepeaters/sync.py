@@ -405,6 +405,9 @@ class SrtWatch(object):
         self.poll.start(POLL_MS, True)
 
     def _probe(self):                  # worker thread: no Enigma2 calls here
+        if not srt._ext_srt and not srt.exteplayer3_has_srt():
+            log("SRT: this box's exteplayer3 cannot open SRT (Protocol not found); "
+                "SRT streams use gstplayer")
         try:
             self._result = srt.live_streams(self.repeaters)
         except Exception as e:

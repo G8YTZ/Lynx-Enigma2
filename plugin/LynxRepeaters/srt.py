@@ -31,6 +31,7 @@ import os
 import re
 import socket
 import struct
+import subprocess
 import time
 
 from .streams import PLAYERS, SERVICEAPP, GSTPLAYER, EXTEPLAYER3
@@ -80,15 +81,53 @@ def stream(call, sp, programme=None):
             "programme": programme}
 
 
+_ext_srt = []
+
+
+def exteplayer3_has_srt(run=None):
+    """Can this box's exteplayer3 open srt:// at all? Justin's second H11S
+    (9 Dec 2026), after updates: ffmpeg 9.0.2 with SRT, but exteplayer3 uses
+    its own ffmpeg-ext-libs 6.1.1, which has none: "Protocol not found", so a
+    stream started with no picture or sound. Asked once by opening an SRT
+    address nobody answers on this box: no SRT says so at once; with SRT it
+    is still trying when stopped (2 s). Blocks: call it from a thread (the
+    SRT check does). True when it cannot tell."""
+    if _ext_srt:
+        return _ext_srt[0]
+    ok = True
+    if os.path.exists(EXTEPLAYER3):
+        try:
+            text = (run or _try_exteplayer3)()
+            ok = "Protocol not found" not in text
+        except Exception:
+            ok = True
+    _ext_srt.append(ok)
+    return ok
+
+
+def _try_exteplayer3(seconds=2.0):
+    p = subprocess.Popen([EXTEPLAYER3, "srt://127.0.0.1:9?streamid=read:lynx-test"],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    end = time.time() + seconds
+    while p.poll() is None and time.time() < end:
+        time.sleep(0.1)
+    if p.poll() is None:
+        p.kill()
+    out = p.communicate()[0]
+    return out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+
+
 def player_chain(choice="auto"):
     """exteplayer3 first: on the H11S it gave picture and sound over SRT at
     once (Justin, 6 Dec 2026); then gstplayer; the box's own player last
-    (picture but no sound there). A named player alone otherwise."""
+    (picture but no sound there). A named player alone otherwise. An
+    exteplayer3 that cannot open SRT is left out (exteplayer3_has_srt, known
+    once the first SRT check has run)."""
     if choice in PLAYERS:
         return [PLAYERS[choice]]
     chain = []
     if os.path.isdir(SERVICEAPP):
-        if os.path.exists(EXTEPLAYER3):
+        if os.path.exists(EXTEPLAYER3) and (_ext_srt or [True])[0]:
             chain.append(PLAYERS["exteplayer3"])
         if os.path.exists(GSTPLAYER):
             chain.append(PLAYERS["gstplayer"])

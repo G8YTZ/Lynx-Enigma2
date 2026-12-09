@@ -1106,3 +1106,23 @@ def test_dolby_choice():
     assert dolby.choose("auto", None) is None
     assert dolby.choose("auto", bytes(bytearray(b"\x00\xff\xff\xff\xff\xff\xff\x00") + bytearray(120))) is None
     assert dolby.choose("downmix") == "downmix" and dolby.choose("box") is None
+
+
+def test_exteplayer3_without_srt():
+    """Justin's second H11S (9 Dec 2026): exteplayer3 says Protocol not found."""
+    import os
+    from LynxRepeaters import srt
+    real = os.path.exists, os.path.isdir
+    try:
+        os.path.exists = lambda p: True
+        os.path.isdir = lambda p: True
+        del srt._ext_srt[:]
+        assert srt.player_chain()[:2] == [5002, 5001]           # not yet known: as before
+        assert srt.exteplayer3_has_srt(lambda: '{"FF_ERROR":{"msg":"Protocol not found","code":-1330794744}}') is False
+        assert srt.player_chain() == [5001, 4097]
+        del srt._ext_srt[:]
+        assert srt.exteplayer3_has_srt(lambda: "") is True
+        assert srt.player_chain()[:2] == [5002, 5001]
+    finally:
+        os.path.exists, os.path.isdir = real
+        del srt._ext_srt[:]
