@@ -1281,7 +1281,7 @@ def _bar_skin(with_ppm):
   <widget zPosition="1" name="txt_badge" position="%d,24" size="116,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="vid_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
   <widget zPosition="1" name="snd_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
-  <widget zPosition="1" name="epg_badge" position="%d,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#000033cc"/>
+  <widget zPosition="1" name="epg_badge" position="%d,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#007b2fbe"/>
   <widget zPosition="1" name="signal" position="%d,8" size="%d,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
