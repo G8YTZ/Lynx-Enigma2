@@ -1239,8 +1239,12 @@ class RepeaterList(Screen):
         self._touched()
 
 
-WHERE_END = 806       # the town and distance stop short of the video, sound and EPG badges
-TXT_W = 118           # the LynxFax badge, left of the video badge; the town closes up for it
+# The badges, left to right, 50 px nearer MER than they were (Justin, 10 Dec
+# 2026): LynxFax (red, as the button that opens it), video, sound, EPG (blue).
+TXT_X, VID_X, SND_X, EPG_X = 742, 866, 984, 1102
+BADGE_GAP = 12        # between the town and distance and the first badge
+WHERE_END = VID_X - BADGE_GAP   # where the town and distance stop without LynxFax
+SIGNAL_X = EPG_X + 88           # MER, right-aligned up to 1650
 CALL_W = 330          # the large name (was 420): room for the badges (Justin, 8 Dec 2026)
 
 
@@ -1266,15 +1270,15 @@ def _bar_skin(with_ppm):
 """ + ppm + """
   <widget zPosition="1" name="call" position="%d,8" size="%d,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
-  <widget zPosition="1" name="txt_badge" position="%d,24" size="%d,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffd200" backgroundColor="#000033cc"/>
-  <widget zPosition="1" name="vid_badge" position="816,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
-  <widget zPosition="1" name="snd_badge" position="934,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
-  <widget zPosition="1" name="epg_badge" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
-  <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="txt_badge" position="%d,24" size="116,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="vid_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
+  <widget zPosition="1" name="snd_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
+  <widget zPosition="1" name="epg_badge" position="%d,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#000033cc"/>
+  <widget zPosition="1" name="signal" position="%d,8" size="%d,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
-""" % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), WHERE_END - TXT_W, TXT_W - 8,
-       x, 1240 - x) + (
+""" % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), TXT_X, VID_X, SND_X, EPG_X,
+       SIGNAL_X, 1650 - SIGNAL_X, x, 1240 - x) + (
         '<widget zPosition="1" name="eye" position="1670,10" size="110,110" alphatest="blend" pixmaps="%s"/>' % ",".join(EYE_PIXMAPS)
         if EYE_PIXMAPS else "") + """
 </screen>""")
@@ -1791,6 +1795,7 @@ class LynxBar(Screen):
             else:
                 self[name].hide()
         x, f = (150 if show else 40), _factor()
+        self.where_at = None              # _fit_where places the town again
         for name, left, width in (("call", x, CALL_W), ("where", x + CALL_W + 10, WHERE_END - (x + CALL_W + 10)),
                                   ("tech", x, 1240 - x)):
             inst = self[name].instance
@@ -1841,6 +1846,7 @@ class LynxBar(Screen):
         big, beside = title_text(self.entry, p)
         self["call"].setText(big)
         self["where"].setText(beside)
+        self._fit_where(bool(self.txt_text))   # after the name, which may have changed
         if waiting:
             self["signal"].setText("")
             self["tech"].setText(self.notice_text or "")
@@ -1932,14 +1938,26 @@ class LynxBar(Screen):
         return on
 
     def _fit_where(self, badge):
-        """The town and distance close up for the LynxFax badge."""
-        inst = self["where"].instance
-        if inst is None:
+        """The town and distance straight after the service name, as wide
+        as the name actually is (Justin, 10 Dec 2026), and stopping short of
+        the first badge: LynxFax when it shows, else the video badge."""
+        call, where = self["call"].instance, self["where"].instance
+        if call is None or where is None:
             return
-        x = (150 if self.ppm_on and self.with_ppm else 40) + CALL_W + 10
-        width = WHERE_END - (TXT_W if badge else 0) - x
         f = _factor()
-        inst.resize(eSize(int(round(width * f)), inst.size().height()))
+        x = 150 if self.ppm_on and self.with_ppm else 40
+        try:
+            name_w = int(call.calculateSize().width() / f)
+        except Exception:
+            name_w = CALL_W
+        left = x + min(max(name_w, 0), CALL_W) + 24
+        end = (TXT_X if badge else VID_X) - BADGE_GAP
+        key = (left, end)
+        if key == getattr(self, "where_at", None):
+            return
+        self.where_at = key
+        where.move(ePoint(int(round(left * f)), where.position().y()))
+        where.resize(eSize(int(round(max(end - left, 40) * f)), where.size().height()))
 
     def teletext(self):
         """TEXT or red: the box's own teletext viewer on the playing service,
