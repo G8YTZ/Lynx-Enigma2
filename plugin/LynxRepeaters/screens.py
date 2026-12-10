@@ -1240,6 +1240,7 @@ class RepeaterList(Screen):
 
 
 WHERE_END = 806       # the town and distance stop short of the video, sound and EPG badges
+TXT_W = 118           # the LynxFax badge, left of the video badge; the town closes up for it
 CALL_W = 330          # the large name (was 420): room for the badges (Justin, 8 Dec 2026)
 
 
@@ -1265,13 +1266,15 @@ def _bar_skin(with_ppm):
 """ + ppm + """
   <widget zPosition="1" name="call" position="%d,8" size="%d,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="txt_badge" position="%d,24" size="%d,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffd200" backgroundColor="#000033cc"/>
   <widget zPosition="1" name="vid_badge" position="816,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
   <widget zPosition="1" name="snd_badge" position="934,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
   <widget zPosition="1" name="epg_badge" position="1052,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="signal" position="1140,8" size="510,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
-""" % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), x, 1240 - x) + (
+""" % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), WHERE_END - TXT_W, TXT_W - 8,
+       x, 1240 - x) + (
         '<widget zPosition="1" name="eye" position="1670,10" size="110,110" alphatest="blend" pixmaps="%s"/>' % ",".join(EYE_PIXMAPS)
         if EYE_PIXMAPS else "") + """
 </screen>""")
@@ -1305,6 +1308,14 @@ def bar_hint(entry):
     if entry.get("srt") or entry.get("stream"):
         return _("YELLOW stream  CH+/- next  EXIT list")
     return _("CH+/- next   OK hide   EXIT list")
+
+
+def teletext_hint(hint):
+    """The bar's hint with LynxFax first: "press the red button". EXIT list
+    makes way (the hint is 410 px wide); EXIT still works."""
+    for tail in ("   " + _("EXIT list"), "  " + _("EXIT list")):
+        hint = hint.replace(tail, "")
+    return _("RED LynxFax") + "   " + hint
 
 
 def chat_room(entry, listed=()):
@@ -1612,18 +1623,27 @@ class LynxBar(Screen):
         # The video: HEVC 4K, AVC HD... in place of the picture size on the second line.
         self["vid_badge"] = Label()
         self.vid_text = None
+        # LynxFax (Justin, 10 Dec 2026): the repeater sends teletext. TEXT
+        # or red opens it, the hint says so, and the bar pops up once a tune
+        # to tell anyone watching: "press the red button".
+        self["txt_badge"] = Label(_("LynxFax"))
+        self.txt_text = None
+        self.txt_told = False
         # A bound method: Enigma2 exec()s anything else in onLayoutFinish
         # as a string (Screen.createGUIScreen), and a lambda crashed the GUI.
         self.onLayoutFinish.append(self._epg_hide)    # until a guide is seen
         self.onLayoutFinish.append(self._snd_hide)    # until the sound is known
         self.onLayoutFinish.append(self._vid_hide)
+        self.onLayoutFinish.append(self._txt_hide)
         self["hint"] = Label()
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
             "green": lambda: self.owner and self.owner.bar_green(),
             "yellow": lambda: self.owner and self.owner.bar_yellow(),
+            "red": self.teletext,
             "cancel": lambda: self.close(False),
         }, -1)
+        self["teletext"] = _teletext_actions(self.teletext)
         # CH+/CH- and the up/down arrows step through Lynx's own list. The
         # channel keys' action names differ between images, so all are bound.
         nxt, prv = lambda: self._zap(1), lambda: self._zap(-1)
@@ -1687,6 +1707,7 @@ class LynxBar(Screen):
         """Now showing something else (or about to)."""
         self.entry, self.notice_text = entry, None
         self.guide_mode, self.guide_line, self.now_key = False, "", None
+        self.txt_told = False             # a new tune: say LynxFax again if it has it
         if entry.get("pending"):
             self.notice_text = _("Tuning...")
         self.update()
@@ -1802,13 +1823,16 @@ class LynxBar(Screen):
         waiting = self.entry.get("pending") or self.notice_text
         self._guide(waiting)
         self._sound(waiting)
+        ttx = self._teletext_badge(waiting)
         if prog:
-            self["hint"].setText(_("< > programme %d/%d   CH+/- next   EXIT list") % prog)
+            hint = _("< > programme %d/%d   CH+/- next   EXIT list") % prog
         else:
             hint = bar_hint(self.entry)
             if self.guide_line and not self.guide_mode:
                 hint = hint.replace(_("OK hide"), _("OK now/next"))
-            self["hint"].setText(hint)
+        if ttx:
+            hint = teletext_hint(hint)
+        self["hint"].setText(hint)
         p = {} if waiting else live(self.session)
         self.modcod = p
         self._video(waiting, p)
@@ -1859,6 +1883,66 @@ class LynxBar(Screen):
 
     def _epg_hide(self):
         self._epg_badge(False)
+
+    def _txt_hide(self):
+        self._badge("txt", "")
+
+    def _has_teletext(self, waiting):
+        """On air only: a stream player has no demux for the box's teletext
+        viewer to read."""
+        if waiting or self.entry.get("via_stream"):
+            return False
+        return teletext_pid(self.session.nav.getCurrentService()) is not None
+
+    def _teletext_badge(self, waiting):
+        on = self._has_teletext(waiting)
+        self._badge("txt", _("LynxFax") if on else "")
+        self._fit_where(on)
+        if on and not self.txt_told:
+            self.txt_told = True          # once a tune: press the red button
+            self._pop()
+        return on
+
+    def _fit_where(self, badge):
+        """The town and distance close up for the LynxFax badge."""
+        inst = self["where"].instance
+        if inst is None:
+            return
+        x = (150 if self.ppm_on and self.with_ppm else 40) + CALL_W + 10
+        width = WHERE_END - (TXT_W if badge else 0) - x
+        f = _factor()
+        inst.resize(eSize(int(round(width * f)), inst.size().height()))
+
+    def teletext(self):
+        """TEXT or red: the box's own teletext viewer on the playing service,
+        the bar out of its way."""
+        if not self._has_teletext(self.entry.get("pending") or self.notice_text):
+            if self.entry.get("via_stream"):
+                text = _("Teletext comes with the picture on air only, not over the internet.")
+            else:
+                text = _("This repeater sends no teletext.")
+            self.session.open(MessageBox, text, MessageBox.TYPE_INFO, timeout=5)
+            return
+        p = teletext_plugin()
+        if p is None:
+            log("teletext: no WHERE_TELETEXT plugin on this box")
+            self.session.open(MessageBox, _("This box has no teletext viewer. Add one (TuxTxt) "
+                                            "from the box's plugin downloads."),
+                              MessageBox.TYPE_INFO, timeout=10)
+            return
+        if self.visible:
+            self.toggle_off()
+        log("teletext: opening on PID %d" % teletext_pid(self.session.nav.getCurrentService()))
+        try:
+            p(session=self.session, service=self.session.nav.getCurrentService())
+        except Exception as e:
+            log("teletext: %s" % e)
+
+    def toggle_off(self):
+        self.popped = False
+        self.pop_timer.stop()
+        self.visible, self.guide_mode = False, False
+        self.hide()
 
     def _snd_hide(self):
         self._snd_badge("")
@@ -2196,6 +2280,35 @@ def _epg_actions(fn):
     to); Lynx's screens take it first (priority -1) and open Lynx's guide."""
     return ActionMap(["InfobarEPGActions", "ChannelSelectEPGActions"],
                      {"EPGPressed": fn, "showEPGList": fn}, -1)
+
+
+def _teletext_actions(fn):
+    """The TEXT key, as the info bar's own teletext takes it."""
+    return ActionMap(["InfobarTeletextActions"], {"startTeletext": fn}, -1)
+
+
+def teletext_plugin():
+    """The box's teletext viewer (TuxTxt on OpenATV), as the info bar finds
+    it: the last plugin registered for WHERE_TELETEXT. None if there is none."""
+    try:
+        from Plugins.Plugin import PluginDescriptor
+        from Components.PluginComponent import plugins
+        found = plugins.getPlugins(PluginDescriptor.WHERE_TELETEXT)
+    except Exception:
+        return None
+    return found[-1] if found else None
+
+
+def teletext_pid(service):
+    """The playing service's teletext PID from its PMT (Enigma2 reads the
+    teletext descriptor, 0x56), or None. LynxFax from Lynx-Tx, or anyone's."""
+    try:
+        from enigma import iServiceInformation
+        info = service and service.info()
+        v = info.getInfo(iServiceInformation.sTXTPID) if info else -1
+    except Exception:
+        return None
+    return v if v is not None and 0 < v < 0x1FFF else None
 
 
 class LynxGuide(Screen):
