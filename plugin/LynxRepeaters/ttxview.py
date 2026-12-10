@@ -136,7 +136,9 @@ class SrtSource(object):
         on_pid(pid) is told when it is."""
         self.sp, self.pid, self.on_pid = sp, pid, on_pid
         self.decoder = ttx.Decoder(pid)
-        self.scanner = None if pid else sound.Scanner()
+        self.scanner = sound.Scanner()            # the PID if unknown, and the initial page
+        self.first = None
+        self.scan_until = time.time() + 20
         self.running = False
         self.error = None
 
@@ -145,8 +147,13 @@ class SrtSource(object):
                                         self.pid if self.pid else "(looking)")
 
     def _feed(self, data):
-        if self.pid is None:
+        if self.pid is None or (self.first is None and time.time() < self.scan_until):
             self.scanner.feed(data)
+            for prog in sorted(self.scanner.found):
+                if self.scanner.found[prog].get("teletext_page"):
+                    self.first = self.scanner.found[prog]["teletext_page"]
+                    break
+        if self.pid is None:
             for prog in sorted(self.scanner.found):
                 pid = self.scanner.found[prog].get("teletext")
                 if pid:
@@ -192,13 +199,18 @@ class LynxFax(Screen):
   <widget source="canvas" render="Canvas" position="%d,%d" size="%d,%d"/>
 </screen>""" % (VIEW_X, VIEW_Y, COLS * CELL_W, ROWS * CELL_H))
 
-    def __init__(self, session, source):
+    def __init__(self, session, source, first=None):
+        """first: the stream's initial page (its PMT's teletext descriptor:
+        a set opens there, so a Christmas card can greet the viewer), else
+        100; over SRT it may arrive with the stream."""
         Screen.__init__(self, session)
         from Components.Sources.CanvasSource import CanvasSource
         self["canvas"] = CanvasSource()
         self.source = source
         self.decoder = source.decoder
-        self.page_no, self.sub = 0x100, None
+        self.page_no, self.sub = first or 0x100, None
+        self.moved = False                        # a key has chosen a page
+        self.flashing, self.flash_tick = [], 0
         self.entry = ""
         self.drawn = None                         # (page, subcode, serial) on screen
         self.waiting_since = time.time()
@@ -279,7 +291,8 @@ class LynxFax(Screen):
         self.sub = subs[(subs.index(cur) + by) % len(subs)]
         self.drawn = None
 
-    def goto(self, number):
+    def goto(self, number, by_key=True):
+        self.moved = self.moved or by_key
         self.page_no, self.sub, self.entry = number, None, ""
         self.drawn, self.waiting_since, self.message = None, time.time(), None
         self.draw_all()
@@ -288,6 +301,10 @@ class LynxFax(Screen):
 
     def tick(self):
         d = self.decoder
+        first = getattr(self.source, "first", None)
+        if first and not self.moved and not self.entry and self.page_no != first:
+            self.goto(first, by_key=False)        # the initial page, found in the stream
+        self._flash()
         pg = d.page(self.page_no, self.sub)
         if pg is not None:
             key = (pg.number, pg.subcode, pg.serial)
@@ -324,6 +341,7 @@ class LynxFax(Screen):
         c.clear()
         c.fill(0, 0, int(COLS * self.cw), int(ROWS * self.ch), 0x000000)
         pg = pg or self.decoder.page(self.page_no, self.sub)
+        self.flashing = []
         if pg is not None:
             self.drawn_rows = (dict((r, bytes(v)) for r, v in pg.rows.items()), tuple(pg.links or ()))
             skip = set()
@@ -369,17 +387,37 @@ class LynxFax(Screen):
         for i, cell in enumerate(cells):
             x = i * cw
             h = chh * 2 if tall else chh
-            bg = ttx.COLOURS[cell.bg]
-            fg = ttx.COLOURS[cell.fg]
-            c.fill(int(x), int(y), int(cw + 0.99), int(h + 0.99), bg)
-            if cell.mosaic is not None:
-                self._mosaic(x, y, cw, h if cell.double else chh, cell.mosaic, cell.separated, fg)
-            elif cell.ch != u" ":
-                th = h if cell.double else chh
-                c.writeText(int(x), int(y), int(cw + 0.99), int(th), fg, bg,
-                            self.font2 if cell.double else self.font,
-                            cell.ch.encode("utf-8") if str is bytes else cell.ch,
-                            RT_HALIGN_CENTER | RT_VALIGN_CENTER)
+            self._cell(x, y, h, cell, True)
+            if cell.flash:
+                self.flashing.append((x, y, h, cell))
+
+    def _cell(self, x, y, h, cell, show):
+        c = self["canvas"]
+        cw, chh = self.cw, self.ch
+        bg = ttx.COLOURS[cell.bg]
+        fg = ttx.COLOURS[cell.fg]
+        c.fill(int(x), int(y), int(cw + 0.99), int(h + 0.99), bg)
+        if not show:
+            return
+        if cell.mosaic is not None:
+            self._mosaic(x, y, cw, h if cell.double else chh, cell.mosaic, cell.separated, fg)
+        elif cell.ch != u" ":
+            th = h if cell.double else chh
+            c.writeText(int(x), int(y), int(cw + 0.99), int(th), fg, bg,
+                        self.font2 if cell.double else self.font,
+                        cell.ch.encode("utf-8") if str is bytes else cell.ch,
+                        RT_HALIGN_CENTER | RT_VALIGN_CENTER)
+
+    def _flash(self):
+        """Flashing cells: shown for three ticks, hidden for one (about a
+        second each time round, as a set of the day flashed)."""
+        self.flash_tick = (self.flash_tick + 1) % 4
+        if not self.flashing or self.flash_tick not in (0, 3):
+            return
+        show = self.flash_tick != 3
+        for x, y, h, cell in self.flashing:
+            self._cell(x, y, h, cell, show)
+        self["canvas"].flush()
 
     def _mosaic(self, x, y, w, h, bits, separated, fg):
         c = self["canvas"]

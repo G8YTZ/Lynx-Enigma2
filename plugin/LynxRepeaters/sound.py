@@ -172,6 +172,15 @@ class Scanner(object):
                 while j + 2 <= min(i + 5 + n, end):
                     if p[j] == 0x56:
                         self.found.setdefault(prog, {})["teletext"] = epid
+                        # Each entry: language (3), type << 3 | magazine, page.
+                        # Type 1 is the initial page, where a set opens.
+                        k = j + 2
+                        while k + 5 <= min(j + 2 + p[j + 1], end):
+                            if p[k + 3] >> 3 == 1:
+                                mag = p[k + 3] & 7 or 8
+                                self.found[prog]["teletext_page"] = mag * 0x100 + p[k + 4]
+                                break
+                            k += 5
                     j += 2 + p[j + 1]
             if sound_done:
                 i += 5 + n

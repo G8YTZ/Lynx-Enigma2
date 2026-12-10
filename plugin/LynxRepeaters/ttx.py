@@ -203,11 +203,12 @@ COLOURS = (0x000000, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF,
 
 
 class Cell(object):
-    __slots__ = ("ch", "fg", "bg", "mosaic", "separated", "double")
+    __slots__ = ("ch", "fg", "bg", "mosaic", "separated", "double", "flash")
 
-    def __init__(self, ch, fg, bg, mosaic=None, separated=False, double=False):
+    def __init__(self, ch, fg, bg, mosaic=None, separated=False, double=False, flash=False):
         self.ch, self.fg, self.bg = ch, fg, bg
         self.mosaic, self.separated, self.double = mosaic, separated, double
+        self.flash = flash
 
     def __repr__(self):
         return "Cell(%r, %d, %d%s)" % (self.ch, self.fg, self.bg,
@@ -219,14 +220,16 @@ def layout(codes):
     mosaic cell has its six blocks as bits 0 to 5 (top left, top right,
     middle left, middle right, bottom left, bottom right)."""
     fg, bg = 7, 0
-    mosaic = separated = double = hold = False
+    mosaic = separated = double = hold = flash = False
     held = None
     out = []
     for c in bytearray(codes)[:40]:
         c &= 0x7F
         if c < 0x20:
             # Set-at: before this cell is shown.
-            if c == 0x0C:
+            if c == 0x09:                   # steady
+                flash = False
+            elif c == 0x0C:
                 double, held = False, None
             elif c == 0x19:
                 separated = False
@@ -239,11 +242,13 @@ def layout(codes):
             elif c == 0x1E:
                 hold = True
             if hold and mosaic and held is not None:
-                out.append(Cell(u" ", fg, bg, held[0], held[1], double))
+                out.append(Cell(u" ", fg, bg, held[0], held[1], double, flash))
             else:
                 out.append(Cell(u" ", fg, bg, None, False, double))
             # Set-after: from the next cell.
-            if 0x01 <= c <= 0x07:
+            if c == 0x08:                   # flash
+                flash = True
+            elif 0x01 <= c <= 0x07:
                 fg, mosaic, held = c, False, None
             elif 0x11 <= c <= 0x17:
                 fg, mosaic = c - 0x10, True
@@ -255,9 +260,10 @@ def layout(codes):
         if mosaic and (c < 0x40 or c >= 0x60):
             bits = (c & 0x1F) | ((c & 0x40) >> 1)
             held = (bits, separated)
-            out.append(Cell(u" ", fg, bg, bits, separated, double))
+            out.append(Cell(u" ", fg, bg, bits, separated, double, flash))
         else:
-            out.append(Cell(ENGLISH.get(c, chr(c) if c >= 0x20 else u" "), fg, bg, None, False, double))
+            out.append(Cell(ENGLISH.get(c, chr(c) if c >= 0x20 else u" "), fg, bg, None, False, double,
+                            flash and c != 0x20))
     while len(out) < 40:
         out.append(Cell(u" ", 7, 0))
     return out

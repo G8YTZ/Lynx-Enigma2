@@ -1989,9 +1989,16 @@ class LynxBar(Screen):
             return
         if self.visible:
             self.toggle_off()
+        first = None
+        try:
+            seen = (sync.get_srt_guide().sound_info() if self.entry.get("via_srt")
+                    else self.meter.sound_info() if self.meter else {})
+            first = seen.get("teletext_page")
+        except Exception:
+            pass
         try:
             from .ttxview import LynxFax
-            self.session.open(LynxFax, source)
+            self.session.open(LynxFax, source, first)
         except Exception as e:
             log("teletext: viewer failed: %s" % e)
             self.session.open(MessageBox, _("LynxFax could not open: %s") % e, MessageBox.TYPE_ERROR, timeout=10)

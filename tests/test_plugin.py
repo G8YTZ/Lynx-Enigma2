@@ -1139,6 +1139,7 @@ def test_teletext_from_pmt():
     s = sound.Scanner()
     s.feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt))
     assert s.info().get("teletext") == 0x103
+    assert s.info().get("teletext_page") == 0x100          # the initial page (type 1, magazine 1, 00)
     assert s.info().get("video") == "HEVC" and s.info().get("codec") == "AAC"
 
 
@@ -1212,3 +1213,14 @@ def test_lynxfax_srt_finds_its_pid(monkeypatch):
     assert s.pid == 0x103 and told == [0x103]
     s._feed(data)
     assert 0x100 in s.decoder.numbers()
+
+
+def test_lynxfax_flash():
+    """Flash (0x08, from the next cell) and steady (0x09, at its own cell):
+    the Christmas candles' flames (10 Dec 2026)."""
+    from LynxRepeaters import ttx
+    cells = ttx.layout(bytearray(b"\x03\x08\x7fA\x09B") + bytearray(b" " * 34))
+    assert [c.flash for c in cells[:6]] == [False, False, True, True, False, False]
+    assert cells[3].ch == "A" and cells[5].ch == "B"
+    m = ttx.layout(bytearray(b"\x13\x08\x7f\x09\x7f") + bytearray(b" " * 35))
+    assert m[2].mosaic == 63 and m[2].flash and m[4].mosaic == 63 and not m[4].flash
