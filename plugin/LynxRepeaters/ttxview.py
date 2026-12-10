@@ -209,6 +209,8 @@ class LynxFax(Screen):
         self.source = source
         self.decoder = source.decoder
         self.page_no, self.sub = first or 0x100, None
+        self.first_given, self.seen_first = bool(first), None
+        log("LynxFax: first page %X%s" % (self.page_no, "" if first else " (none known yet)"))
         self.moved = False                        # a key has chosen a page
         self.flashing, self.flash_tick = [], 0
         self.entry = ""
@@ -302,8 +304,14 @@ class LynxFax(Screen):
     def tick(self):
         d = self.decoder
         first = getattr(self.source, "first", None)
-        if first and not self.moved and not self.entry and self.page_no != first:
-            self.goto(first, by_key=False)        # the initial page, found in the stream
+        if first and first != self.seen_first:
+            self.seen_first = first
+            log("LynxFax: the stream's first page is %X" % first)
+            # Only when the viewer did not already know one: a copy of the
+            # PMT kept along the way can be older than the transmitter's
+            # (GB3OO, 10 Dec 2026: 150 at opening, then 100 from the stream).
+            if not self.first_given and not self.moved and not self.entry and self.page_no != first:
+                self.goto(first, by_key=False)
         self._flash()
         pg = d.page(self.page_no, self.sub)
         if pg is not None:
