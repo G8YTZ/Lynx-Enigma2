@@ -1134,8 +1134,9 @@ def test_teletext_from_pmt():
     from LynxRepeaters import sound
     pat = _section(0x00, 1, bytearray([0x00, 0x01, 0xE1, 0x00]))
     ttx = bytearray([0x06, 0xE1, 0x03, 0xF0, 0x07, 0x56, 0x05]) + bytearray(b"eng") + bytearray([0x09, 0x00])
-    pmt = _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + bytearray([0x24, 0xE1, 0x01, 0xF0, 0x00]) + ttx)
+    aac = bytearray([0x0F, 0xE1, 0x02, 0xF0, 0x00])          # sound first, as Lynx-Tx's PMT has it
+    pmt = _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + bytearray([0x24, 0xE1, 0x01, 0xF0, 0x00]) + aac + ttx)
     s = sound.Scanner()
     s.feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt))
     assert s.info().get("teletext") == 0x103
-    assert s.info().get("video") == "HEVC"
+    assert s.info().get("video") == "HEVC" and s.info().get("codec") == "AAC"

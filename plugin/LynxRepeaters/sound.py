@@ -167,6 +167,12 @@ class Scanner(object):
             n = ((p[i + 3] & 0x0F) << 8) | p[i + 4]
             if video is None and st in VIDEO_TYPES:
                 video = VIDEO_TYPES[st]
+            if st == 0x06:                   # teletext (LynxFax): looked for in every entry,
+                j = i + 5                    # since it comes after the sound in the PMT
+                while j + 2 <= min(i + 5 + n, end):
+                    if p[j] == 0x56:
+                        self.found.setdefault(prog, {})["teletext"] = epid
+                    j += 2 + p[j + 1]
             if sound_done:
                 i += 5 + n
                 continue
@@ -174,8 +180,6 @@ class Scanner(object):
             if st == 0x06:
                 j = i + 5
                 while j + 2 <= min(i + 5 + n, end):
-                    if p[j] == 0x56:         # teletext descriptor: LynxFax (10 Dec 2026)
-                        self.found.setdefault(prog, {})["teletext"] = epid
                     codec = codec or DESCRIPTORS.get(p[j])
                     j += 2 + p[j + 1]
             if codec:
