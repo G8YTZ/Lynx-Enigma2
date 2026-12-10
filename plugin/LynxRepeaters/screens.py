@@ -1666,6 +1666,7 @@ class LynxBar(Screen):
         self.pop_timer, self._popc = _timer(self._pop_end)
         self.onClose.append(self.pop_timer.stop)
         self.onClose.append(lambda: sync.get_srt_guide().want(None))
+        self.onClose.append(STREAM_TELETEXT.stop)
         self.timer, self._tc = _timer(self.update)
         self.onShown.append(self._start)
         self.onClose.append(self.timer.stop)
@@ -1708,6 +1709,7 @@ class LynxBar(Screen):
         self.entry, self.notice_text = entry, None
         self.guide_mode, self.guide_line, self.now_key = False, "", None
         self.txt_told = False             # a new tune: say LynxFax again if it has it
+        STREAM_TELETEXT.stop()            # a stream's page store ends with it
         if entry.get("pending"):
             self.notice_text = _("Tuning...")
         self.update()
@@ -1888,9 +1890,12 @@ class LynxBar(Screen):
         self._badge("txt", "")
 
     def _has_teletext(self, waiting):
-        """On air only: a stream player has no demux for the box's teletext
-        viewer to read."""
-        if waiting or self.entry.get("via_stream"):
+        """On air, from the PMT Enigma2 read. Over SRT, if the player says
+        it has a teletext PID too (the box's own player does); never on a
+        BATC stream, which carries none."""
+        if waiting:
+            return False
+        if self.entry.get("via_stream") and not self.entry.get("via_srt"):
             return False
         return teletext_pid(self.session.nav.getCurrentService()) is not None
 
@@ -1917,8 +1922,10 @@ class LynxBar(Screen):
         """TEXT or red: the box's own teletext viewer on the playing service,
         the bar out of its way."""
         if not self._has_teletext(self.entry.get("pending") or self.notice_text):
-            if self.entry.get("via_stream"):
-                text = _("Teletext comes with the picture on air only, not over the internet.")
+            if self.entry.get("via_stream") and not self.entry.get("via_srt"):
+                text = _("A BATC stream carries no teletext. Try on air or over SRT.")
+            elif self.entry.get("via_srt"):
+                text = _("This player does not pass teletext on. Try on air.")
             else:
                 text = _("This repeater sends no teletext.")
             self.session.open(MessageBox, text, MessageBox.TYPE_INFO, timeout=5)
@@ -1930,9 +1937,14 @@ class LynxBar(Screen):
                                             "from the box's plugin downloads."),
                               MessageBox.TYPE_INFO, timeout=10)
             return
+        pid = teletext_pid(self.session.nav.getCurrentService())
+        if self.entry.get("via_srt") and not STREAM_TELETEXT.start(pid):
+            self.session.open(MessageBox, _("This box cannot show teletext from a stream. Try on air."),
+                              MessageBox.TYPE_INFO, timeout=8)
+            return
         if self.visible:
             self.toggle_off()
-        log("teletext: opening on PID %d" % teletext_pid(self.session.nav.getCurrentService()))
+        log("teletext: opening on PID %d%s" % (pid, " (SRT)" if self.entry.get("via_srt") else ""))
         try:
             p(session=self.session, service=self.session.nav.getCurrentService())
         except Exception as e:
@@ -2309,6 +2321,65 @@ def teletext_pid(service):
     except Exception:
         return None
     return v if v is not None and 0 < v < 0x1FFF else None
+
+
+class StreamTeletext(object):
+    """Teletext over SRT (Justin, 10 Dec 2026). On air, Enigma2's DVB
+    service starts TuxTxt's page store (eTuxtxtApp) on the teletext PID; a
+    stream player never does, so TEXT showed nothing. But the H11S's player
+    feeds the box's own demux (a demux read found every LynxFax page while
+    SRT played), so Lynx starts the page store itself on that PID and
+    demux, and stops it when the stream ends."""
+
+    def __init__(self):
+        self.pid = None
+
+    @staticmethod
+    def app():
+        try:
+            from enigma import eTuxtxtApp
+            return eTuxtxtApp.getInstance()
+        except Exception as e:
+            log("teletext: no eTuxtxtApp on this image (%s)" % e)
+            return None
+
+    def start(self, pid, demux=0):
+        if pid == self.pid:
+            return True
+        app = self.app()
+        if app is None or not hasattr(app, "startCaching"):
+            if app is not None:
+                log("teletext: eTuxtxtApp has no startCaching; it has %s" %
+                    ", ".join(n for n in dir(app) if not n.startswith("_")))
+            return False
+        self.stop()
+        try:
+            if hasattr(app, "initCache"):
+                app.initCache()
+            app.startCaching(pid, demux)
+        except Exception as e:
+            log("teletext: could not start the page store on PID %d demux %d: %s" % (pid, demux, e))
+            return False
+        self.pid = pid
+        log("teletext: page store started for a stream, PID %d, demux %d" % (pid, demux))
+        return True
+
+    def stop(self):
+        if self.pid is None:
+            return
+        self.pid = None
+        app = self.app()
+        try:
+            if app is not None and hasattr(app, "stopCaching"):
+                app.stopCaching()
+            if app is not None and hasattr(app, "freeCache"):
+                app.freeCache()
+            log("teletext: page store stopped")
+        except Exception as e:
+            log("teletext: stopping the page store: %s" % e)
+
+
+STREAM_TELETEXT = StreamTeletext()
 
 
 class LynxGuide(Screen):
