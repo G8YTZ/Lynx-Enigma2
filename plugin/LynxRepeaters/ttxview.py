@@ -27,9 +27,36 @@ from .log import log
 from .screens import _factor, _scale
 
 COLS, ROWS = 40, 25
-CELL_W, CELL_H = 40, 40                 # at 1920x1080; the screen scales
+# A teletext page is 4:3: 40 cells of 32 x 40 px at 1920x1080 make a 1280 x
+# 1000 page in the middle of the screen, as a 4:3 set showed it.
+CELL_W, CELL_H = 32, 40                 # at 1920x1080; the screen scales
 VIEW_X, VIEW_Y = (1920 - COLS * CELL_W) // 2, (1080 - ROWS * CELL_H) // 2
-FONT = 34                                # at 1920x1080
+
+# Bedstead, the SAA5050 (MODE 7) font, public domain (fonts/README.md):
+# Extended for normal height (30 px wide at 40 px), Extra Condensed for
+# double height (30 px wide at 80 px). The skin's font if they will not load.
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+_fonts = []
+
+
+def fonts():
+    """(normal font name, size, double font name, size) at 1080p, Bedstead
+    when it is there and loads, else the skin's Regular."""
+    if not _fonts:
+        names = ("Regular", 34, "Regular", 58)
+        try:
+            from enigma import addFont
+            a = os.path.join(FONT_DIR, "bedstead-extended.otf")
+            b = os.path.join(FONT_DIR, "bedstead-extra-condensed.otf")
+            if os.path.exists(a) and os.path.exists(b):
+                addFont(a, "LynxFax", 100, False)
+                addFont(b, "LynxFaxTall", 100, False)
+                names = ("LynxFax", 40, "LynxFaxTall", 80)
+        except Exception as e:
+            log("LynxFax: Bedstead font not loaded (%s); using the skin's" % e)
+        log("LynxFax: font %s" % names[0])
+        _fonts.extend(names)
+    return _fonts
 TICK_MS = 250
 NO_DATA_S = 15                           # nothing on the PID this long: say so
 
@@ -158,8 +185,9 @@ class LynxFax(Screen):
         self.message = None
         f = _factor()
         self.cw, self.ch = CELL_W * f, CELL_H * f
-        self.font = gFont("Regular", int(round(FONT * f)))
-        self.font2 = gFont("Regular", int(round(FONT * 1.7 * f)))
+        n1, s1, n2, s2 = fonts()
+        self.font = gFont(n1, int(round(s1 * f)))
+        self.font2 = gFont(n2, int(round(s2 * f)))
         digits = dict((str(n), (lambda n=n: self.digit(n))) for n in range(10))
         acts = {"cancel": self.close, "ok": lambda: self.link(4, 0x100),
                 "red": lambda: self.link(0), "green": lambda: self.link(1),

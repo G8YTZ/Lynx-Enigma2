@@ -100,6 +100,8 @@ rm -rf "$DEST/bubble"
 cp -R "$SRC/bubble" "$DEST/"
 rm -rf "$DEST/qr"
 cp -R "$SRC/qr" "$DEST/"
+rm -rf "$DEST/fonts"
+cp -R "$SRC/fonts" "$DEST/"
 cp "$TOP/data/repeaters.json" "$DEST/"
 if [ -n "$SHA" ]; then
     echo "$SHA" > "$DEST/version.txt"
