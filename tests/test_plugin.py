@@ -1140,3 +1140,36 @@ def test_teletext_from_pmt():
     s.feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt))
     assert s.info().get("teletext") == 0x103
     assert s.info().get("video") == "HEVC" and s.info().get("codec") == "AAC"
+
+
+def test_lynxfax_decoder():
+    """LynxFax: Lynx's own teletext decoder on Lynx-Tx's real output (PID
+    0x103, 200 packets from a test stream, 10 Dec 2026)."""
+    from LynxRepeaters import ttx
+    data = open(os.path.join(os.path.dirname(__file__), "data", "lynxfax.ts"), "rb").read()
+    d = ttx.Decoder(0x103)
+    for i in range(0, len(data), 1316):            # as SRT delivers it
+        d.feed(data[i:i + 1316])
+    assert 0x100 in d.numbers() and 0x300 in d.numbers()
+    p = d.page(0x100)
+    assert p.links[:4] == [0x200, 0x300, 0x100, 0x100]
+    text = ttx.page_text(p)
+    assert "LynxFax" in text and "Logbook: stations worked" in text
+    assert "LynxFax" in bytes(d.clock()).decode("ascii")                # the live header (the clock)
+    cells = ttx.layout(p.rows[1])
+    assert cells[1].bg == 4 and ttx.has_double(cells)              # blue band, double height
+    rule = ttx.layout(p.rows[4])
+    assert rule[1].mosaic == 12 and rule[1].fg == 4                # blue mosaic line, middle blocks
+
+
+def test_lynxfax_layout_attributes():
+    from LynxRepeaters import ttx
+    row = bytearray(b"\x01Red\x1d\x07White on red\x1c\x12\x7f\x1a\x7f\x1e\x13\x0b x")
+    cells = ttx.layout(row)
+    assert cells[1].ch == "R" and cells[1].fg == 1 and cells[1].bg == 0
+    assert cells[4].bg == 1 and cells[6].fg == 7 and cells[6].bg == 1   # new background at once
+    i = 20                                                          # after \x1c black, \x12 green mosaic
+    assert cells[i].mosaic == 63 and not cells[i].separated and cells[i].bg == 0
+    assert cells[i + 2].mosaic == 63 and cells[i + 2].separated
+    assert cells[i + 4].mosaic == 63                               # held mosaic in a control cell
+    assert ttx.layout(b"#")[0].ch == u"£"                    # English: # is the pound sign

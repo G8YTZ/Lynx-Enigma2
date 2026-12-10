@@ -1,0 +1,340 @@
+# -*- coding: utf-8 -*-
+"""LynxFax: Lynx's own teletext viewer (Justin, 10 Dec 2026).
+
+The same on air and over SRT, by Justin's choice: on air the teletext PID is
+read from the tuner's demux, over SRT from the stream itself (a second
+connection to the hub, only while the viewer is open). The box's own
+TuxTxt is not used: over SRT it never sees the pages (the stream players
+bypass the demux), and one viewer looks and behaves the same everywhere.
+
+Keys: digits enter a page; red, green, yellow, blue follow the page's
+Fastext links; OK the index link (else 100); up/down the next and previous
+page received; left/right the subpages; EXIT or TEXT close.
+"""
+from __future__ import absolute_import, division, print_function
+
+import os
+import threading
+import time
+
+from enigma import eTimer, gFont, RT_HALIGN_CENTER, RT_VALIGN_CENTER
+
+from Components.ActionMap import ActionMap
+from Screens.Screen import Screen
+
+from . import srt, ttx
+from .log import log
+from .screens import _factor, _scale
+
+COLS, ROWS = 40, 25
+CELL_W, CELL_H = 40, 40                 # at 1920x1080; the screen scales
+VIEW_X, VIEW_Y = (1920 - COLS * CELL_W) // 2, (1080 - ROWS * CELL_H) // 2
+FONT = 34                                # at 1920x1080
+TICK_MS = 250
+NO_DATA_S = 15                           # nothing on the PID this long: say so
+
+
+# -- where the teletext comes from ----------------------------------------------
+
+class DemuxSource(object):
+    """On air: the teletext PID straight from the tuner's demux, as Lynx's
+    PPM reads the sound."""
+
+    def __init__(self, adapter, demux, pid):
+        self.adapter, self.demux, self.pid = adapter, demux, pid
+        self.decoder = ttx.Decoder(pid)
+        self.running = False
+        self.error = None
+
+    def describe(self):
+        return "demux %d/%d PID %d" % (self.adapter, self.demux, self.pid)
+
+    def start(self):
+        self.running = True
+        t = threading.Thread(target=self._run)
+        t.daemon = True
+        t.start()
+
+    def _run(self):
+        import fcntl
+        import select
+        from .ppm import DMX_SET_BUFFER_SIZE, DMX_SET_PES_FILTER, DMX_START, DMX_STOP, pes_filter
+        path = "/dev/dvb/adapter%d/demux%d" % (self.adapter, self.demux)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except (IOError, OSError) as e:
+            self.error = "cannot open %s: %s" % (path, e)
+            log("LynxFax: " + self.error)
+            return
+        try:
+            try:
+                fcntl.ioctl(fd, DMX_SET_BUFFER_SIZE, 64 * 1024)
+            except (IOError, OSError):
+                pass
+            fcntl.ioctl(fd, DMX_SET_PES_FILTER, pes_filter(self.pid))
+            fcntl.ioctl(fd, DMX_START)
+            while self.running:
+                if not select.select([fd], [], [], 0.5)[0]:
+                    continue
+                try:
+                    data = os.read(fd, 188 * 64)
+                except (IOError, OSError) as e:
+                    if e.errno in (11, 75):          # EAGAIN, EOVERFLOW: carry on
+                        continue
+                    raise
+                if data:
+                    self.decoder.feed(data)
+            try:
+                fcntl.ioctl(fd, DMX_STOP)
+            except (IOError, OSError):
+                pass
+        except (IOError, OSError) as e:
+            self.error = "demux: %s" % e
+            log("LynxFax: " + self.error)
+        finally:
+            os.close(fd)
+
+    def stop(self):
+        self.running = False
+
+
+class SrtSource(object):
+    """Over SRT: the stream itself, on a second connection to the hub for
+    as long as the viewer is open."""
+
+    def __init__(self, sp, pid):
+        self.sp, self.pid = sp, pid
+        self.decoder = ttx.Decoder(pid)
+        self.running = False
+        self.error = None
+
+    def describe(self):
+        return "SRT %s:%d %s PID %d" % (self.sp[0], self.sp[1], self.sp[2], self.pid)
+
+    def start(self):
+        self.running = True
+        t = threading.Thread(target=self._run)
+        t.daemon = True
+        t.start()
+
+    def _run(self):
+        while self.running:
+            try:
+                ok = srt.read(self.sp, 6 * 3600, self.decoder.feed, lambda: not self.running)
+            except Exception as e:
+                ok = False
+                self.error = "SRT: %s" % e
+                log("LynxFax: " + self.error)
+            if self.running:
+                if not ok:
+                    self.error = "no answer from the SRT stream"
+                    log("LynxFax: %s (%s); again in 3 s" % (self.error, self.describe()))
+                time.sleep(3)                         # dropped: join again
+
+    def stop(self):
+        self.running = False
+
+
+# -- the viewer ----------------------------------------------------------------------
+
+class LynxFax(Screen):
+    skin = _scale("""
+<screen name="LynxFax" position="0,0" size="1920,1080" backgroundColor="#00000000" flags="wfNoBorder">
+  <widget source="canvas" render="Canvas" position="%d,%d" size="%d,%d"/>
+</screen>""" % (VIEW_X, VIEW_Y, COLS * CELL_W, ROWS * CELL_H))
+
+    def __init__(self, session, source):
+        Screen.__init__(self, session)
+        from Components.Sources.CanvasSource import CanvasSource
+        self["canvas"] = CanvasSource()
+        self.source = source
+        self.decoder = source.decoder
+        self.page_no, self.sub = 0x100, None
+        self.entry = ""
+        self.drawn = None                         # (page, subcode, serial) on screen
+        self.waiting_since = time.time()
+        self.opened = time.time()
+        self.last_clock = None
+        self.message = None
+        f = _factor()
+        self.cw, self.ch = CELL_W * f, CELL_H * f
+        self.font = gFont("Regular", int(round(FONT * f)))
+        self.font2 = gFont("Regular", int(round(FONT * 1.7 * f)))
+        digits = dict((str(n), (lambda n=n: self.digit(n))) for n in range(10))
+        acts = {"cancel": self.close, "ok": lambda: self.link(4, 0x100),
+                "red": lambda: self.link(0), "green": lambda: self.link(1),
+                "yellow": lambda: self.link(2), "blue": lambda: self.link(3),
+                "up": lambda: self.step(1), "down": lambda: self.step(-1),
+                "left": lambda: self.subpage(-1), "right": lambda: self.subpage(1),
+                "startTeletext": self.close}
+        acts.update(digits)
+        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "NumberActions",
+                                     "DirectionActions", "InfobarTeletextActions"], acts, -2)
+        self.timer = eTimer()
+        try:
+            self._tc = self.timer.timeout.connect(self.tick)
+        except AttributeError:
+            self.timer.callback.append(self.tick)
+        self.onLayoutFinish.append(self._begin)
+        self.onClose.append(self._end)
+        log("LynxFax: opened, %s" % source.describe())
+
+    def _begin(self):
+        self.source.start()
+        self.draw_all()
+        self.timer.start(TICK_MS, False)
+
+    def _end(self):
+        self.timer.stop()
+        self.source.stop()
+        d = self.decoder
+        log("LynxFax: closed after %d s: %d packets, %d lines, pages %s" % (
+            time.time() - self.opened, d.packets, d.lines, " ".join("%X" % n for n in d.numbers())))
+
+    # -- keys --
+
+    def digit(self, n):
+        if not self.entry and n == 0:
+            return
+        self.entry += str(n)
+        if len(self.entry) == 3:
+            v = int(self.entry, 16)
+            self.entry = ""
+            if 0x100 <= v <= 0x8FF and (v & 0xFF) <= 0x99:
+                self.goto(v)
+        self.draw_header()
+
+    def link(self, k, default=None):
+        pg = self.decoder.page(self.page_no, self.sub)
+        to = pg.links[k] if pg is not None and pg.links else default
+        if to is not None and (to & 0xFF) != 0xFF:
+            self.goto(to)
+
+    def step(self, by):
+        nums = self.decoder.numbers()
+        if not nums:
+            return
+        if self.page_no in nums:
+            i = (nums.index(self.page_no) + by) % len(nums)
+        else:
+            later = [n for n in nums if n > self.page_no]
+            i = nums.index(later[0]) if by > 0 and later else (len(nums) - 1 if by < 0 else 0)
+        self.goto(nums[i])
+
+    def subpage(self, by):
+        subs = self.decoder.subcodes(self.page_no)
+        if len(subs) < 2:
+            return
+        cur = self.sub if self.sub in subs else subs[-1]
+        self.sub = subs[(subs.index(cur) + by) % len(subs)]
+        self.drawn = None
+
+    def goto(self, number):
+        self.page_no, self.sub, self.entry = number, None, ""
+        self.drawn, self.waiting_since, self.message = None, time.time(), None
+        self.draw_all()
+
+    # -- drawing --
+
+    def tick(self):
+        d = self.decoder
+        pg = d.page(self.page_no, self.sub)
+        if pg is not None:
+            key = (pg.number, pg.subcode, pg.serial)
+            if key != self.drawn and (self.drawn is None or self._changed(pg)):
+                self.draw_all(pg)
+            self.drawn = key
+        else:
+            msg = None
+            if d.packets == 0 and time.time() - self.opened > NO_DATA_S:
+                msg = "No teletext arriving" + (": " + self.source.error if self.source.error else "")
+            elif time.time() - self.waiting_since > 20:
+                msg = "Page %X not found" % self.page_no
+            if msg != self.message:
+                self.message = msg
+                self.draw_all()
+        clock = bytes(d.clock())
+        if clock != self.last_clock:
+            self.draw_header()
+
+    def _changed(self, pg):
+        """Redraw only when what is on the page changed, not every time it
+        comes round again."""
+        old = getattr(self, "drawn_rows", None)
+        new = (dict((r, bytes(v)) for r, v in pg.rows.items()), tuple(pg.links or ()))
+        if new == old:
+            return False
+        self.drawn_rows = new
+        return True
+
+    def draw_all(self, pg=None):
+        c = self["canvas"]
+        c.clear()
+        c.fill(0, 0, int(COLS * self.cw), int(ROWS * self.ch), 0x000000)
+        pg = pg or self.decoder.page(self.page_no, self.sub)
+        if pg is not None:
+            self.drawn_rows = (dict((r, bytes(v)) for r, v in pg.rows.items()), tuple(pg.links or ()))
+            skip = set()
+            for r in range(1, 25):
+                if r in skip:
+                    continue
+                cells = ttx.layout(pg.rows.get(r, b" " * 40))
+                if ttx.has_double(cells) and r < 23:
+                    skip.add(r + 1)
+                self._row(r, cells)
+        elif self.message:
+            self._text_row(12, self.message, 3)
+        else:
+            self._text_row(12, "Waiting for page %X..." % self.page_no, 7)
+        self.last_clock = None
+        self.draw_header(flush=False)
+        c.flush()
+
+    def draw_header(self, flush=True):
+        """Row 0: the page asked for (or being typed) in green, then the
+        latest header from the stream: the service name and the clock."""
+        clock = bytes(self.decoder.clock())
+        self.last_clock = clock
+        want = (self.entry + "--")[:3] if self.entry else "%X" % self.page_no
+        found = self.decoder.page(self.page_no, self.sub) is not None
+        head = bytearray([0x02 if found else 0x03]) + bytearray(("P" + want).encode("ascii"))
+        head = (head + bytearray(b"   "))[:8] + bytearray(clock)[:32]
+        self._row(0, ttx.layout(head))
+        if flush:
+            self["canvas"].flush()
+
+    def _text_row(self, r, text, fg):
+        codes = bytearray([fg]) + bytearray(text.encode("ascii", "replace"))
+        self._row(r, ttx.layout(codes[:40]))
+
+    def _row(self, r, cells):
+        c = self["canvas"]
+        cw, chh = self.cw, self.ch
+        y = r * chh
+        # In a double-height row every cell's background covers both rows,
+        # as on a television; only the double-height characters are tall.
+        tall = ttx.has_double(cells) and 0 < r < 23
+        for i, cell in enumerate(cells):
+            x = i * cw
+            h = chh * 2 if tall else chh
+            bg = ttx.COLOURS[cell.bg]
+            fg = ttx.COLOURS[cell.fg]
+            c.fill(int(x), int(y), int(cw + 0.99), int(h + 0.99), bg)
+            if cell.mosaic is not None:
+                self._mosaic(x, y, cw, h if cell.double else chh, cell.mosaic, cell.separated, fg)
+            elif cell.ch != u" ":
+                th = h if cell.double else chh
+                c.writeText(int(x), int(y), int(cw + 0.99), int(th), fg, bg,
+                            self.font2 if cell.double else self.font,
+                            cell.ch.encode("utf-8") if str is bytes else cell.ch,
+                            RT_HALIGN_CENTER | RT_VALIGN_CENTER)
+
+    def _mosaic(self, x, y, w, h, bits, separated, fg):
+        c = self["canvas"]
+        bw, bh = w / 2.0, h / 3.0
+        gap = max(1, int(w / 12)) if separated else 0
+        for k in range(6):
+            if bits & (1 << k):
+                bx = x + (k & 1) * bw
+                by = y + (k >> 1) * bh
+                c.fill(int(bx) + gap, int(by) + gap, int(bw + 0.99) - gap, int(bh + 0.99) - gap, fg)
