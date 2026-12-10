@@ -1889,20 +1889,43 @@ class LynxBar(Screen):
     def _txt_hide(self):
         self._badge("txt", "")
 
-    def _has_teletext(self, waiting):
-        """On air, from the PMT Enigma2 read. Over SRT, if the player says
-        it has a teletext PID too (the box's own player does); never on a
-        BATC stream, which carries none."""
+    def _teletext_pid(self, waiting):
+        """The teletext PID of what is playing, or None: from the player
+        (Enigma2's PMT on air; the box's own stream player too), else from
+        the stream's own PMT as Lynx read it (the PPM's demux tap on air,
+        the guide reads over SRT: gstplayer reports none, 10 Dec 2026).
+        Never on a BATC stream, which carries none."""
         if waiting:
-            return False
+            return None
         if self.entry.get("via_stream") and not self.entry.get("via_srt"):
-            return False
-        return teletext_pid(self.session.nav.getCurrentService()) is not None
+            return None
+        pid = teletext_pid(self.session.nav.getCurrentService())
+        how = "player"
+        if pid is None:
+            seen = {}
+            if self.entry.get("via_srt"):
+                seen = sync.get_srt_guide().sound_info()
+            elif self.meter:
+                seen = self.meter.sound_info()
+            pid, how = seen.get("teletext"), "stream"
+        if (pid, how) != getattr(self, "txt_seen", None):
+            self.txt_seen = (pid, how)
+            log("teletext: %s" % ("PID %d, from the %s (%s)" % (pid, how, "SRT" if self.entry.get("via_srt") else "on air")
+                                  if pid else "none seen"))
+        return pid
+
+    def _has_teletext(self, waiting):
+        return self._teletext_pid(waiting) is not None
 
     def _teletext_badge(self, waiting):
         on = self._has_teletext(waiting)
-        self._badge("txt", _("LynxFax") if on else "")
-        self._fit_where(on)
+        try:
+            self._badge("txt", _("LynxFax") if on else "")
+            self._fit_where(on)
+        except Exception as e:
+            if not getattr(self, "txt_err", None):
+                self.txt_err = True
+                log("teletext: badge: %s" % e)
         if on and not self.txt_told:
             self.txt_told = True          # once a tune: press the red button
             self._pop()
@@ -1937,7 +1960,7 @@ class LynxBar(Screen):
                                             "from the box's plugin downloads."),
                               MessageBox.TYPE_INFO, timeout=10)
             return
-        pid = teletext_pid(self.session.nav.getCurrentService())
+        pid = self._teletext_pid(False)
         if self.entry.get("via_srt") and not STREAM_TELETEXT.start(pid):
             self.session.open(MessageBox, _("This box cannot show teletext from a stream. Try on air."),
                               MessageBox.TYPE_INFO, timeout=8)

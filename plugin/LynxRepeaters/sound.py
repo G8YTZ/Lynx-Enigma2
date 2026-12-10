@@ -111,7 +111,7 @@ class Scanner(object):
     def __init__(self):
         self.pmts = {}            # PMT PID -> programme number
         self.audio = {}           # sound PID -> programme number
-        self.found = {}           # programme number -> {"codec", "channels", "pid", "video"}
+        self.found = {}           # programme number -> {"codec", "channels", "pid", "video", "teletext"}
 
     def feed(self, data):
         b = bytearray(data)
@@ -174,6 +174,8 @@ class Scanner(object):
             if st == 0x06:
                 j = i + 5
                 while j + 2 <= min(i + 5 + n, end):
+                    if p[j] == 0x56:         # teletext descriptor: LynxFax (10 Dec 2026)
+                        self.found.setdefault(prog, {})["teletext"] = epid
                     codec = codec or DESCRIPTORS.get(p[j])
                     j += 2 + p[j + 1]
             if codec:

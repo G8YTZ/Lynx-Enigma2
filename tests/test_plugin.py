@@ -1126,3 +1126,16 @@ def test_exteplayer3_without_srt():
     finally:
         os.path.exists, os.path.isdir = real
         del srt._ext_srt[:]
+
+
+def test_teletext_from_pmt():
+    """LynxFax: the teletext PID from the stream's own PMT (stream type 0x06
+    with descriptor 0x56), for players that report none (gstplayer over SRT)."""
+    from LynxRepeaters import sound
+    pat = _section(0x00, 1, bytearray([0x00, 0x01, 0xE1, 0x00]))
+    ttx = bytearray([0x06, 0xE1, 0x03, 0xF0, 0x07, 0x56, 0x05]) + bytearray(b"eng") + bytearray([0x09, 0x00])
+    pmt = _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + bytearray([0x24, 0xE1, 0x01, 0xF0, 0x00]) + ttx)
+    s = sound.Scanner()
+    s.feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt))
+    assert s.info().get("teletext") == 0x103
+    assert s.info().get("video") == "HEVC"
