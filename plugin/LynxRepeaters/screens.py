@@ -1033,10 +1033,18 @@ class RepeaterList(Screen):
             return
         if w.get("via_stream"):
             return self.other_player()
-        if not (w.get("stream") or w.get("srt")):
-            self._say(_("%s is not streaming on BATC now") % w["call"])
+        # From the streams as they are now, not as they were at the tune: on
+        # air the entry kept no SRT stream, and yellow went to BATC every time
+        # (Justin, 10 Dec 2026). SRT first when it is live, as from the list.
+        e = plain_entry(w)
+        if not e.get("preset"):
+            e["srt"] = self._srt_for(e) or e.get("srt")
+        e["stream"] = self._stream_for(e) or e.get("stream")
+        if not (e.get("stream") or e.get("srt")):
+            self._say(_("%s is not streaming now") % w["call"])
             return
-        self.watch_stream(plain_entry(w))
+        log("yellow from on air: %s" % ("SRT" if e.get("srt") else "BATC"))
+        self.watch_stream(e)
 
     def watch_stream(self, entry=None, batc=False):
         """Yellow: the repeater's SRT stream when it is live, else its BATC
