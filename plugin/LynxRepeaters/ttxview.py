@@ -22,7 +22,7 @@ from enigma import eTimer, gFont, RT_HALIGN_CENTER, RT_VALIGN_CENTER
 from Components.ActionMap import ActionMap
 from Screens.Screen import Screen
 
-from . import srt, ttx
+from . import sound, srt, ttx
 from .log import log
 from .screens import _factor, _scale
 
@@ -129,14 +129,36 @@ class SrtSource(object):
     """Over SRT: the stream itself, on a second connection to the hub for
     as long as the viewer is open."""
 
-    def __init__(self, sp, pid):
-        self.sp, self.pid = sp, pid
+    def __init__(self, sp, pid, on_pid=None):
+        """pid None: found from the stream's own PMT as it arrives (the
+        bar's knowledge of the stream can be half an hour old: GB3OO, 10
+        Dec 2026, LynxFax switched on after Lynx last read the stream);
+        on_pid(pid) is told when it is."""
+        self.sp, self.pid, self.on_pid = sp, pid, on_pid
         self.decoder = ttx.Decoder(pid)
+        self.scanner = None if pid else sound.Scanner()
         self.running = False
         self.error = None
 
     def describe(self):
-        return "SRT %s:%d %s PID %d" % (self.sp[0], self.sp[1], self.sp[2], self.pid)
+        return "SRT %s:%d %s PID %s" % (self.sp[0], self.sp[1], self.sp[2],
+                                        self.pid if self.pid else "(looking)")
+
+    def _feed(self, data):
+        if self.pid is None:
+            self.scanner.feed(data)
+            for prog in sorted(self.scanner.found):
+                pid = self.scanner.found[prog].get("teletext")
+                if pid:
+                    self.pid = self.decoder.pid = pid
+                    log("LynxFax: teletext PID %d found in the stream" % pid)
+                    if self.on_pid:
+                        try:
+                            self.on_pid(pid)
+                        except Exception as e:
+                            log("LynxFax: %s" % e)
+                    break
+        self.decoder.feed(data)
 
     def start(self):
         self.running = True
@@ -147,7 +169,7 @@ class SrtSource(object):
     def _run(self):
         while self.running:
             try:
-                ok = srt.read(self.sp, 6 * 3600, self.decoder.feed, lambda: not self.running)
+                ok = srt.read(self.sp, 6 * 3600, self._feed, lambda: not self.running)
             except Exception as e:
                 ok = False
                 self.error = "SRT: %s" % e
@@ -274,7 +296,9 @@ class LynxFax(Screen):
             self.drawn = key
         else:
             msg = None
-            if d.packets == 0 and time.time() - self.opened > NO_DATA_S:
+            if getattr(self.source, "pid", 1) is None and time.time() - self.opened > NO_DATA_S:
+                msg = "No teletext in this stream" + (": " + self.source.error if self.source.error else "")
+            elif d.packets == 0 and time.time() - self.opened > NO_DATA_S:
                 msg = "No teletext arriving" + (": " + self.source.error if self.source.error else "")
             elif time.time() - self.waiting_since > 20:
                 msg = "Page %X not found" % self.page_no

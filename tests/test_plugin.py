@@ -1173,3 +1173,42 @@ def test_lynxfax_layout_attributes():
     assert cells[i + 2].mosaic == 63 and cells[i + 2].separated
     assert cells[i + 4].mosaic == 63                               # held mosaic in a control cell
     assert ttx.layout(b"#")[0].ch == u"£"                    # English: # is the pound sign
+
+
+def test_lynxfax_srt_finds_its_pid(monkeypatch):
+    """LynxFax over SRT: when Lynx has not yet seen teletext in the stream
+    (its last read was before LynxFax went on air: GB3OO, 10 Dec 2026),
+    the viewer finds the PID in the stream's own PMT and tells the bar."""
+    import types
+    import enigma
+
+    def stub(name, **kw):
+        m = types.ModuleType(name)
+        m.__dict__.update(kw)
+        monkeypatch.setitem(sys.modules, name, m)
+    for k, v in (("gFont", lambda n, z: (n, z)), ("RT_HALIGN_CENTER", 1), ("RT_VALIGN_CENTER", 2),
+                 ("addFont", lambda *a: None)):
+        monkeypatch.setattr(enigma, k, v, raising=False)
+    stub("Components")
+    stub("Components.ActionMap", ActionMap=object)
+    stub("Components.Sources")
+    stub("Components.Sources.CanvasSource", CanvasSource=object)
+    stub("Screens")
+    stub("Screens.Screen", Screen=object)
+    stub("LynxRepeaters.screens", _factor=lambda: 1.0, _scale=lambda x: x)
+    monkeypatch.delitem(sys.modules, "LynxRepeaters.ttxview", raising=False)
+    import importlib
+    ttxview = importlib.import_module("LynxRepeaters.ttxview")
+    monkeypatch.delitem(sys.modules, "LynxRepeaters.ttxview")
+    pat = _section(0x00, 1, bytearray([0x00, 0x01, 0xE1, 0x00]))
+    ttxd = bytearray([0x06, 0xE1, 0x03, 0xF0, 0x07, 0x56, 0x05]) + bytearray(b"eng") + bytearray([0x09, 0x00])
+    pmt = _section(0x02, 1, bytearray([0xE1, 0x01, 0xF0, 0x00]) + bytearray([0x0F, 0xE1, 0x02, 0xF0, 0x00]) + ttxd)
+    data = open(os.path.join(os.path.dirname(__file__), "data", "lynxfax.ts"), "rb").read()
+    told = []
+    s = ttxview.SrtSource(("hub", 8890, "read:gb3oo"), None, told.append)
+    s._feed(data[:1880])                                # teletext before the PMT: not yet
+    assert s.pid is None and not told
+    s._feed(_psi_packet(0, pat) + _psi_packet(0x100, pmt))
+    assert s.pid == 0x103 and told == [0x103]
+    s._feed(data)
+    assert 0x100 in s.decoder.numbers()

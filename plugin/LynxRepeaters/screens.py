@@ -2000,14 +2000,17 @@ class LynxBar(Screen):
         """Where LynxFax reads from: the demux on air, the stream over SRT."""
         from .ttxview import DemuxSource, SrtSource
         pid = self._teletext_pid(False)
+        if self.entry.get("via_srt"):
+            # Over SRT the viewer reads the stream itself, so it finds the
+            # PID there when Lynx has not seen it yet: what Lynx knows of
+            # the stream can be half an hour old (GB3OO, 10 Dec 2026).
+            st = self.entry.get("srt_stream") or {}
+            sp = srt.spec({"srt": sync._parts(st.get("url", ""))})
+            log("teletext: SRT source %s, PID %s" % (sp, pid if pid else "to be found"))
+            return SrtSource(sp, pid, sync.get_srt_guide().note_teletext) if sp else None
         if pid is None:
             log("teletext: no PID")
             return None
-        if self.entry.get("via_srt"):
-            st = self.entry.get("srt_stream") or {}
-            sp = srt.spec({"srt": sync._parts(st.get("url", ""))})
-            log("teletext: SRT source %s, PID %d" % (sp, pid))
-            return SrtSource(sp, pid) if sp else None
         service = self.session.nav.getCurrentService()
         stream = service and service.stream()
         data = stream and stream.getStreamingData()

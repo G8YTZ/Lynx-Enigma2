@@ -275,6 +275,18 @@ class SrtGuide(object):
             return found[min(found)]
         return found.get(self.sid, {})
 
+    def note_teletext(self, pid):
+        """The LynxFax viewer found teletext in the stream being followed
+        (it reads the stream itself): kept with what the guide reads found,
+        so the bar's badge shows without waiting for the next read."""
+        found = self.sounds.setdefault(self.src, {}) if self.src else None
+        if found is None:
+            return
+        if not found:
+            found[self.sid or 1] = {}
+        for v in found.values():
+            v["teletext"] = pid
+
     def following(self):
         return self.sp is not None
 
