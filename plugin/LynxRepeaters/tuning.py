@@ -572,12 +572,21 @@ def match_playing(entries, ref, name=""):
     first in the list, which is the nearest when a locator is set.
     Returns the entry as Lynx would have it when watching, or None."""
     ref = ref or ""
+    # A stream preset by its whole address has no key (11 Dec 2026): it is
+    # matched by its address. A crash at start-up until this was so (Justin's
+    # box, 22:10: watching a BATC stream with such a preset in the list).
+    plain = ref.replace("%3a", ":").replace("%3A", ":")
+    for e in entries:
+        s = e.get("stream")
+        if s and not s.get("key") and s.get("url") and s["url"] + ":" in plain:
+            return dict(e, locked_sr_ks=None, via_stream=True, via_srt=bool(s.get("srt")),
+                        srt_stream=s if s.get("srt") else None)
     marker = "rtmp.batc.org.uk/live/"
     if marker in ref:
         key = ref.split(marker, 1)[1].split(":")[0].split(" ")[0].lower()
         for e in entries:
             s = e.get("stream")
-            if s and s["key"].lower() == key:
+            if s and (s.get("key") or "").lower() == key:
                 return dict(e, locked_sr_ks=None, via_stream=True)
         return None
     parts = ref.split(":")

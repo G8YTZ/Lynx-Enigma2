@@ -580,6 +580,16 @@ def test_stream_presets_by_address():
     assert sync._parts(s["url"]) == {"host": "watch.lynx-datv.uk", "port": 8890, "name": "gb3oo"}
     r = streams.url_stream("rtmp://example.org/live/abc", "Abc")
     assert not r["srt"] and r["key"] is None
+    # Opening over a stream with such a preset in the list: no crash, and
+    # the preset itself is recognised by its address.
+    from LynxRepeaters import tuning
+    rows = [{"call": "GB3OO", "stream": s, "stream_only": True},
+            {"call": "G4FRE", "stream": streams.member_stream([], "g4fre", "G4FRE"), "stream_only": True}]
+    got = tuning.match_playing(rows, streams.service_ref(rows[1]["stream"], 5001))
+    assert got["call"] == "G4FRE"
+    got = tuning.match_playing(rows, streams.service_ref(s, 5001))
+    assert got["call"] == "GB3OO" and got["via_srt"]
+    assert tuning.match_playing(rows, streams.service_ref(streams.url_stream(hub + "x", "X"), 5001)) is None
 
 
 def test_update_check():
