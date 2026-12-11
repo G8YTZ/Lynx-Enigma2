@@ -367,6 +367,47 @@ def test_no_tuner_set_up():
         del sys.modules["Components"], sys.modules["Components.NimManager"]
 
 
+def test_any_satellite_with_a_universal_lnb():
+    """Astra 28.2E (the UK's) does as well as 19.2E; an LNB that is not
+    universal is refused with a reason (Ian's Octagon, 11 Dec 2026)."""
+    import types
+
+    def val(v):
+        return types.SimpleNamespace(value=v)
+
+    lnb = types.SimpleNamespace(lof=val("universal_lnb"), lofl=val(9750))
+    dvbs = types.SimpleNamespace(configMode=val("simple"),
+                                 advanced=types.SimpleNamespace(sat={282: types.SimpleNamespace(lnb=val("1"))},
+                                                                lnb={1: lnb}))
+    cfgmod = types.ModuleType("Components.config")
+    cfgmod.config = types.SimpleNamespace(Nims=[types.SimpleNamespace(dvbs=dvbs)])
+    nm = types.SimpleNamespace(nim_slots=[types.SimpleNamespace(slot=0, isCompatible=lambda t: True)],
+                               getSatListForNim=lambda slot: [(282, "Astra 2", 0)])
+    nimmod = types.ModuleType("Components.NimManager")
+    nimmod.nimmanager = nm
+    sys.modules["Components"] = types.ModuleType("Components")
+    sys.modules["Components.NimManager"], sys.modules["Components.config"] = nimmod, cfgmod
+    try:
+        assert tuning.find_tuner() == 0 and repeaters.BOX_ORBPOS == 282      # Simple, 28.2E
+        p = tuning.transponder({"output": {}, "box_khz": 11054000}, 2000)
+        assert p.orbital_position == 282
+        dvbs.configMode = val("advanced")                                     # Advanced, universal
+        assert tuning.find_tuner() == 0
+        lnb.lof = val("c_band")                                               # not universal
+        assert tuning.find_tuner() is None and tuning.find_tuner_why() == tuning.NOT_UNIVERSAL
+        lnb.lof, lnb.lofl = val("user_defined"), val(9750)                    # user defined at 9750
+        assert tuning.find_tuner() == 0
+        nm.getSatListForNim = lambda slot: [(282, "Astra 2", 0), (192, "Astra 1", 0)]
+        dvbs.configMode = val("simple")
+        assert tuning.find_tuner() == 0 and repeaters.BOX_ORBPOS == 192      # 19.2E still preferred
+        nm.getSatListForNim = lambda slot: []
+        assert tuning.find_tuner() is None and tuning.find_tuner_why() == tuning.NO_TUNER
+    finally:
+        repeaters.BOX_ORBPOS = 192
+        for m in ("Components", "Components.NimManager", "Components.config"):
+            sys.modules.pop(m, None)
+
+
 def test_waits_for_stream_to_let_go():
     fe.WORLD.update(sr=2000, start=0)
     killed = []

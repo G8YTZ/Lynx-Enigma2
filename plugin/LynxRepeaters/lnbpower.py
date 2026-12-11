@@ -23,7 +23,7 @@ For a feed with no preamplifier, or a DC short across the antenna (Justin,
 from __future__ import absolute_import, division, print_function
 
 from .log import log
-from .repeaters import BOX_ORBPOS
+from . import repeaters
 
 _state = {"off": False, "installed": False}
 
@@ -43,7 +43,7 @@ class _Sec(object):
         return self._sec.addSatellite(orbpos, *a)
 
     def setVoltageMode(self, mode, *a):
-        if _state["off"] and self._sat == BOX_ORBPOS:
+        if _state["off"] and self._sat == repeaters.BOX_ORBPOS:
             mode = self._zero_v
         return self._sec.setVoltageMode(mode, *a)
 

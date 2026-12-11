@@ -55,7 +55,9 @@ MIN_SR_KS = 1000
 # Tried in turn when a repeater's symbol rate is not known.
 COMMON_SR_KS = (2000, 1500, 1000, 4000, 1300, 3000)
 
-# The satellite position tuner A's universal LNB is set up for (Astra 19.2E).
+# The satellite position the tuner's universal LNB is set up for: Astra
+# 19.2E until tuning.find_tuner() finds the one actually set up (28.2E, the
+# UK's, works as well: Lynx only needs the LNB to be universal, 9750 MHz).
 BOX_ORBPOS = 192
 
 _HERE = os.path.dirname(os.path.abspath(__file__))

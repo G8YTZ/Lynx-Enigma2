@@ -79,12 +79,17 @@ On a multiboot box such as the H11S, OpenATV 8 goes in a spare slot, so the imag
 - **Video:** Automatic mode selection **Yes**, then **2160p 50 Hz** on a 4K TV or monitor, or the best mode yours supports. Pick 50 Hz in Europe, not 30 or 60.
 - **Network:** Enabled **Yes**; **Wake on LAN** is worth switching on too.
 - **Time:** Synchronise the time using **NTP**.
-- **Tuner:** Configuration mode **Simple**, **Single**, then the satellite: choose the **Astra Ku band option at 19.2°E** (its exact name varies between images, such as "Astra 1KR/1L/1M/1N (19.2E)").
+- **Tuner:** Configuration mode **Simple**, **Single**, then a satellite: **any** will do, such as **Astra 28.2°E** if the box also watches UK satellite TV, or **Astra 19.2°E**. Lynx only needs the tuner set up with a universal LNB, which Simple always is.
 - **Channel scan:** Skip it; Lynx does not need one.
 
 ### Step 4: Check the tuner
 
-**Menu, Setup, Tuner Configuration, Tuner A** should show **Simple**, **Single** and the Astra 19.2°E option; set it and save if not. The wizard can leave tuner A "not configured", and Lynx cannot tune anything until it is set (it says so). Nothing else needs changing for 23 cm; Lynx works out the frequencies.
+**Menu, Setup, Tuner Configuration, Tuner A** should show **Simple**, **Single** and a satellite; set it and save if not. The wizard can leave tuner A "not configured", and Lynx cannot tune anything until it is set (it says so). Nothing else needs changing for 23 cm; Lynx works out the frequencies.
+
+- **Any satellite:** Lynx uses whichever one the tuner is set up for (19.2°E if there are several). It never points anything at it: the entry just gives the 23 cm frequencies somewhere to live.
+- **The LNB must be universal (9750 MHz):** Simple mode always is. In **Advanced** mode, set the LNB to **Universal LNB** (or user defined, 9750 MHz low band); anything else, Lynx says so instead of tuning.
+- **On a Combo box** (a satellite and a terrestrial tuner, such as the Octagon SF8008 4K Combo), set up the **satellite** tuner.
+- **Satellite TV on the same box too:** Simple, **DiSEqC A/B**, with your dish's satellite on one port and another satellite on the other; the 23 cm antenna goes on the port Lynx uses (19.2°E if either is 19.2°E, else the first).
 
 ### Step 5: Full HD menus (recommended)
 
@@ -124,7 +129,7 @@ The first time, Lynx opens its settings by itself; after that they are on **blue
 | Setting | What it does | Choose |
 |---|---|---|
 | **Your locator** | Sorts the list by distance from you. Type it with the number keys, or press **TEXT** for an on-screen keyboard; upper or lower case both work. | Yours, such as JO01 or JO01AJ. |
-| **LNB supply on the cable** | The DC the box puts up the coax: 13 V, 18 V or off. | **13 V** to power an inline preamp (the cooler choice); **off** for a feed with no preamp, or an antenna that is a DC short. Off also cuts power to a 19.2°E dish on the same tuner. |
+| **LNB supply on the cable** | The DC the box puts up the coax: 13 V, 18 V or off. | **13 V** to power an inline preamp (the cooler choice); **off** for a feed with no preamp, or an antenna that is a DC short. Off also cuts power to a dish on the same tuner, for the satellite Lynx uses. |
 | **9 cm LNB oscillator** | For 9 cm repeaters through a C-band LNB. | 5150 unless your LNB says otherwise. |
 | **3 cm LNB oscillator** | For 10 GHz repeaters. A standard 9750 MHz LNB puts them below the tuner, so they need a 9 GHz one. | 9000 with a 9 GHz LNB. |
 | **Show repeaters listed as off air** | Includes repeaters the RSGB list marks as off air. | **No**, unless you are checking one. |
@@ -145,7 +150,7 @@ The first time, Lynx opens its settings by itself; after that they are on **blue
 
 Then press **green** to save. The list is sorted from your locator, and Lynx is ready to watch.
 
-**Before you watch on air, check the tuner once more.** Lynx's settings do not include it: it is the box's own setting. **Menu, Setup, Tuner Configuration, Tuner A**: **Simple**, **Single**, and the **Astra Ku band option at 19.2°E**, then save (see [step 4](#step-4-check-the-tuner)). If it is not set, Lynx says "No tuner set up" instead of tuning.
+**Before you watch on air, check the tuner once more.** Lynx's settings do not include it: it is the box's own setting. **Menu, Setup, Tuner Configuration, Tuner A**: **Simple**, **Single** and a satellite, then save (see [step 4](#step-4-check-the-tuner)). If it is not set, Lynx says "No tuner set up" instead of tuning.
 
 **From a PC instead** (for working on Lynx itself): clone this repository, or download it with GitHub's **Code, Download ZIP**, and from its folder run `tools/deploy.sh <box address>`. That copies your copy of Lynx to the box and restarts the GUI.
 
@@ -226,8 +231,9 @@ Some repeaters send their transmission over the internet too, through a [Lynx-Ed
 
 - **Lynx does not open when the box starts:** Switch on **Open Lynx at start-up** in Lynx's settings (**blue**).
 - **The locator will not go in:** Some boxes put a space or a symbol before the 0 on the number keys. Lynx ignores those now; or press **TEXT** for the on-screen keyboard.
-- **LNB supply off:** It applies from the next tune. It also cuts power to a 19.2E satellite dish on the same tuner, so leave it on if the box watches satellite TV too.
-- **"No tuner set up":** Tuner A is not configured; see step 4 of setting up.
+- **LNB supply off:** It applies from the next tune. It also cuts power to a satellite dish on the same tuner (for the satellite Lynx uses), so leave it on if the box watches satellite TV that way too.
+- **"No tuner set up":** Tuner A is not configured, or (on a Combo box) the satellite tuner is not; see step 4 of setting up. Any satellite will do.
+- **"The tuner's LNB is not a universal one":** The tuner is in Advanced mode with another LNB type. Set it to Simple, or the LNB to Universal LNB (9750 MHz).
 - **"No signal" on a repeater you can receive:** Its listed symbol rate may be wrong. Use **MENU, Watch ... trying every symbol rate**.
 - **Sound but no picture on a stream:** Lynx tries the other player by itself if there is still no picture after 12 s; you can also press **yellow** on the bar to do it, or select the stream again: these players can miss the picture when they join a stream between keyframes. A stream whose keyframes are far apart (GB3NQ, October 2026) can stay sound-only; that is for its keeper to fix.
 - **Stereo only from a 5.1 programme:** The box is mixing it down. Set **AC3 downmix** and **DTS downmix** to **No** in its audio settings (see [Surround sound](#4-using-lynx)), and check that the TV or amplifier is set to receive surround over HDMI or optical.

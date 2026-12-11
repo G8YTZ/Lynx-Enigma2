@@ -108,12 +108,43 @@ def _set(p, name, value):
 
 # What to tell someone whose satellite tuner is not set up (OpenATV 8's
 # first-boot wizard left tuner A "not configured" on 20 Oct 2026).
-NO_TUNER = "no tuner set up: Menu, Setup, Tuner Configuration, Tuner A: Simple, Astra 19.2E"
+NO_TUNER = "no tuner set up: Menu, Setup, Tuner Configuration, Tuner A: Simple, Single, any satellite"
+# A tuner set up with an LNB that is not universal (9750 MHz low band): Lynx
+# tunes as IF + 9750 MHz, so any other oscillator would tune to the wrong place.
+NOT_UNIVERSAL = "the tuner's LNB is not a universal one (9750 MHz): set Tuner A to Simple, or a Universal LNB"
+_found = {"why": None, "logged": None}
 
 
-def find_tuner(orbpos=repeaters.BOX_ORBPOS):
-    """The first satellite tuner set up for the box's LNB position; None if
-    the box has tuners but none is set up for it; 0 if Lynx cannot tell."""
+def lnb_is_universal(slot, orbpos):
+    """True when the LNB for orbpos on this tuner is universal (9750 MHz low
+    band), False when it is set to something else, None when Lynx cannot
+    tell (an image laid out differently): then it carries on as before.
+    Simple mode is always a universal LNB; Advanced says which."""
+    try:
+        from Components.config import config
+        nim = config.Nims[slot]
+        nim = getattr(nim, "dvbs", nim)            # OpenATV 7 and 8 keep satellite settings here
+        if nim.configMode.value != "advanced":
+            return True
+        lnb = nim.advanced.lnb[int(nim.advanced.sat[orbpos].lnb.value)]
+        lof = lnb.lof.value
+        if lof == "universal_lnb":
+            return True
+        if lof == "user_defined":
+            return int(lnb.lofl.value) == repeaters.BOX_LO_MHZ
+        return False
+    except Exception as e:
+        log("tuner %s LNB: cannot tell (%s), assuming universal" % (slot, e))
+        return None
+
+
+def find_tuner():
+    """The first satellite tuner set up for any satellite with a universal
+    LNB (Astra 19.2E preferred, as before; 28.2E, the UK's, as good), and
+    the satellite Lynx then tunes as (repeaters.BOX_ORBPOS). None if the box
+    has tuners but none will do (find_tuner_why() says why); 0 if Lynx
+    cannot tell."""
+    _found["why"] = None
     try:
         from Components.NimManager import nimmanager
     except Exception as e:
@@ -123,12 +154,27 @@ def find_tuner(orbpos=repeaters.BOX_ORBPOS):
         for slot in nimmanager.nim_slots:
             if not slot.isCompatible("DVB-S"):
                 continue
-            if any(sat[0] == orbpos for sat in nimmanager.getSatListForNim(slot.slot)):
-                return slot.slot
+            sats = [sat[0] for sat in nimmanager.getSatListForNim(slot.slot)]
+            if not sats:
+                continue
+            orbpos = 192 if 192 in sats else sats[0]
+            if lnb_is_universal(slot.slot, orbpos) is False:
+                _found["why"] = NOT_UNIVERSAL
+                continue
+            repeaters.BOX_ORBPOS = orbpos
+            if _found["logged"] != (slot.slot, orbpos):
+                _found["logged"] = (slot.slot, orbpos)
+                log("tuner %s, satellite %s (%.1fE)" % (slot.slot, orbpos, orbpos / 10.0))
+            return slot.slot
     except Exception as e:            # an odd tuner set-up must not stop us
         log("tuner search: %s" % e)
         return 0
     return None
+
+
+def find_tuner_why():
+    """What to tell the viewer when find_tuner() found none."""
+    return _found["why"] or NO_TUNER
 
 
 def transponder(entry, sr_ks, supply_v="13", mode=None):
@@ -257,7 +303,7 @@ class RepeaterTuner:
         self.sr = None
         if self.feid is None:
             # Say what is wrong rather than report no signal at every rate.
-            return self.done(None, None, NO_TUNER)
+            return self.done(None, None, find_tuner_why())
         self.busy = True
         self.programmes = []
         was_stream = playing_stream(self.session)
@@ -542,7 +588,9 @@ def match_playing(entries, ref, name=""):
     except ValueError:
         return None
     if ns >> 16 != repeaters.BOX_ORBPOS:
-        return None
+        find_tuner()                  # opened before any tune: learn which satellite it is
+        if ns >> 16 != repeaters.BOX_ORBPOS:
+            return None
     mhz = ns & 0x7FFF                 # bit 15 is the polarisation (vertical, 13 V), not MHz
     same = [e for e in entries if e.get("box_khz") and e["box_khz"] // 1000 == mhz]
     if not same:
