@@ -552,6 +552,36 @@ def test_stream_presets():
     assert streams.member_stream([], "no spaces allowed") is None
 
 
+def test_stream_presets_by_address():
+    """Any stream by its whole address, rtmp or srt (Justin, 11 Dec 2026)."""
+    import tempfile
+    from LynxRepeaters import streams, sync
+    cs = repeaters.clean_stream
+    hub = "srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo"
+    assert cs(hub) == ("url", hub)
+    assert cs("SRT://watch.lynx-datv.uk:8890?streamid=read:gb3oo") == ("url", hub)
+    assert cs("rtmp://example.org/live/abc") == ("url", "rtmp://example.org/live/abc")
+    assert cs("srt://1.2.3.4:9000?streamid=#!::r=live/x,m=request&latency=1200000")[0] == "url"
+    # BATC's own, by address or page or name: kept by name, so it can show LIVE.
+    assert cs("rtmp://rtmp.batc.org.uk/live/g4fre") == ("key", "g4fre")
+    assert cs("https://batc.org.uk/live/g4fre") == ("key", "g4fre")
+    assert cs(" g4fre ") == ("key", "g4fre")
+    for bad in ("http://example.org/x.m3u8", "srt://host:1?x=a b", "rtmp://host/x;reboot",
+                "srt://host/\"x", "file:///etc/passwd", ""):
+        assert cs(bad) is None, bad
+    path = os.path.join(tempfile.mkdtemp(), "p.json")
+    ps = repeaters.put_preset([], {"name": "GB3OO", "url": hub})
+    repeaters.save_presets(ps, path)
+    assert repeaters.load_presets(path) == ps
+    assert repeaters._preset({"name": "x", "url": "srt://evil host/"}) is None
+    s = streams.url_stream(hub, "GB3OO")
+    assert s["srt"] and s["key"] is None and s["url"] == hub
+    assert "%3a" in streams.service_ref(s, 5001) and ":read:" not in streams.service_ref(s, 5001)
+    assert sync._parts(s["url"]) == {"host": "watch.lynx-datv.uk", "port": 8890, "name": "gb3oo"}
+    r = streams.url_stream("rtmp://example.org/live/abc", "Abc")
+    assert not r["srt"] and r["key"] is None
+
+
 def test_update_check():
     import tempfile
     from LynxRepeaters import update

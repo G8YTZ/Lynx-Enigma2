@@ -241,15 +241,45 @@ def manual_entry(freq_mhz, sr_ks=None, name="", lnb_osc=None):
 
 # A BATC stream name, as in rtmp://rtmp.batc.org.uk/live/<name>.
 STREAM_KEY = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# A whole stream address typed in (Justin, 11 Dec 2026): rtmp, rtmps or srt,
+# a host, an optional port, path and query. No spaces, quotes or anything
+# else that could reach a player's command line as more than an address.
+STREAM_URL = re.compile(r"^(rtmps?|srt)://[A-Za-z0-9.-]{1,253}(:\d{1,5})?"
+                        r"(/[A-Za-z0-9_.~/-]*)?(\?[A-Za-z0-9_.~:=&%,#!/-]*)?$")
+_BATC_RTMP = re.compile(r"^rtmps?://rtmp\.batc\.org\.uk/live/([A-Za-z0-9_.-]{1,64})/?$", re.I)
+
+
+def clean_stream(text):
+    """What was typed into Add a stream, as ("key", name) for a BATC
+    stream (its name alone, its page or its RTMP address: kept by name, so
+    the list can mark it LIVE), ("url", address) for any other rtmp://,
+    rtmps:// or srt:// address, or None."""
+    t = (text or "").strip()
+    m = _BATC_RTMP.match(t)
+    if m:
+        return ("key", m.group(1))
+    if "://" in t:
+        scheme, rest = t.split("://", 1)
+        url = scheme.lower() + "://" + rest
+        if STREAM_URL.match(url):
+            return ("url", url)
+        if scheme.lower() not in ("http", "https") or "batc.org.uk" not in rest.lower():
+            return None
+    key = t.rstrip("/").split("/")[-1]        # a BATC page, or the name alone
+    return ("key", key) if STREAM_KEY.match(key) else None
 
 
 def _preset(p):
     """A preset as saved, or None if it is not one. Two kinds: on air
-    (name, freq_mhz, sr_ks) and a BATC stream by its name (name, stream),
+    (name, freq_mhz, sr_ks), a BATC stream by its name (name, stream),
     for a member's stream that is not on the repeater list (G4FRE's idea,
-    23 Oct 2026)."""
+    23 Oct 2026), and any stream by its whole address (name, url): rtmp or
+    srt (Justin, 11 Dec 2026)."""
     try:
         name = str(p["name"]).strip()
+        if p.get("url") is not None:
+            url = str(p["url"]).strip()
+            return {"name": name, "url": url} if name and STREAM_URL.match(url) else None
         if p.get("stream") is not None:
             key = str(p["stream"]).strip()
             return {"name": name, "stream": key} if name and STREAM_KEY.match(key) else None

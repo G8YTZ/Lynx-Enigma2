@@ -630,6 +630,13 @@ class RepeaterList(Screen):
         rows = []
         # Your own presets first: they are what you put there to find.
         for p in self.presets:
+            if p.get("url"):
+                s = streams.url_stream(p["url"], p["name"])
+                kind = _("SRT stream") if s["srt"] else _("RTMP stream")
+                e = {"call": p["name"], "town": kind, "stream": s, "stream_only": True,
+                     "preset": True, "km": None, "approx": False, "status": "on"}
+                rows.append((e, _("Preset"), e["call"], "", kind, "", WHITE, "SRT" if s["srt"] else ""))
+                continue
             if p.get("stream"):
                 s = streams.member_stream(self.sync.streams, p["stream"], p["name"])
                 e = {"call": p["name"], "town": _("BATC stream"), "stream": s, "stream_only": True,
@@ -717,6 +724,14 @@ class RepeaterList(Screen):
             self["key_yellow"].setText("")
             self["call"].setText("")
             self["details"].setText(_("No repeaters to show."))
+            return
+        if e.get("stream_only") and e.get("preset") and not e["stream"].get("key"):
+            s = e["stream"]
+            self["call"].setText(e["call"])
+            self["details"].setText("\n".join([_("Your preset: a stream by its address"), "", s["url"], "",
+                                               _("MENU to change or delete it")]))
+            self["live"].setText(_("OK or yellow to watch"))
+            self["key_yellow"].setText(_("Watch stream") if not self.tuner.busy else "")
             return
         if e.get("stream_only") and e.get("preset"):
             s = e["stream"]
@@ -1138,7 +1153,7 @@ class RepeaterList(Screen):
                                 lambda: self.watch_stream(batc=True)))
             choices.append((_("Watch %s, trying every symbol rate") % e["call"], self.hunt))
         choices.append((_("Tune by hand (frequency and symbol rate)"), self.manual))
-        choices.append((_("Add a BATC stream by its name (a member's stream)"), self.add_stream))
+        choices.append((_("Add a stream: a BATC name, or an rtmp:// or srt:// address"), self.add_stream))
         if cfg.streams.value:
             choices.append((_("Update the BATC stream status now (0)"), self.update_streams))
             choices.append((_("Check the SRT streams now"), self.srt.refresh))
@@ -1195,7 +1210,9 @@ class RepeaterList(Screen):
     def add_stream(self, preset_entry=None):
         preset = None
         if preset_entry:
-            preset = {"name": preset_entry["call"], "stream": preset_entry["stream"]["key"]}
+            s = preset_entry["stream"]
+            preset = ({"name": preset_entry["call"], "stream": s["key"]} if s.get("key")
+                      else {"name": preset_entry["call"], "url": s["url"]})
         self.idle_timer.stop()
         self.session.openWithCallback(self._manual_closed, AddStream, preset)
 
@@ -2584,12 +2601,20 @@ class ChatSafety(Screen):
         self["list"].setIndex(min(i, len(self.rows) - 1))
 
 
+def _default_name(url):
+    """A name for a stream preset given none: the SRT stream id's name
+    (read:gb3oo gives GB3OO), else the last part of the address."""
+    m = re.search(r"streamid=(?:read:)?([A-Za-z0-9_.-]+)", url)
+    part = m.group(1) if m else url.split("?")[0].rstrip("/").split("/")[-1].split(":")[0]
+    return part.upper()[:24] or _("Stream")
+
+
 class AddStream(ConfigListScreen, Screen):
-    """A BATC stream by its name, kept as a preset: for a member's stream
-    that is not on the repeater list (G4FRE, 23 Oct 2026). The name is the
-    end of its address, batc.org.uk/live/<name>."""
+    """A stream kept as a preset: a BATC stream by its name, for a member's
+    stream that is not on the repeater list (G4FRE, 23 Oct 2026), or any
+    stream by its whole rtmp:// or srt:// address (Justin, 11 Dec 2026)."""
     skin = _scale("""
-<screen name="LynxAddStream" position="center,center" size="1300,520" title="Add a BATC stream" backgroundColor="#00141414" flags="wfNoBorder">
+<screen name="LynxAddStream" position="center,center" size="1300,520" title="Add a stream" backgroundColor="#00141414" flags="wfNoBorder">
   <eLabel position="0,0" size="1300,90" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="title" position="40,0" size="1200,90" font="Regular;40" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
   <widget zPosition="1" name="config" position="30,110" size="1240,110" font="Regular;30" itemHeight="50" scrollbarMode="showOnDemand" backgroundColor="#00141414"/>
@@ -2603,18 +2628,20 @@ class AddStream(ConfigListScreen, Screen):
     def __init__(self, session, preset=None):
         Screen.__init__(self, session)
         self.preset = preset
-        self.key = ConfigText(default=preset["stream"] if preset else "", fixed_size=False)
+        self.key = ConfigText(default=(preset.get("url") or preset.get("stream") or "") if preset else "",
+                              fixed_size=False)
         self.label = ConfigText(default=preset["name"] if preset else "", fixed_size=False)
-        title = _("Change preset %s") % preset["name"] if preset else _("Add a BATC stream")
+        title = _("Change preset %s") % preset["name"] if preset else _("Add a stream")
         self.setTitle(title)
         self["title"] = Label(title)
         ConfigListScreen.__init__(self, [
-            getConfigListEntry(_("Stream name (batc.org.uk/live/...)"), self.key),
+            getConfigListEntry(_("BATC name, or the whole address"), self.key),
             getConfigListEntry(_("Name in the list (optional)"), self.label),
         ], session=session)
-        self["help"] = Label(_("The stream name is the end of its address on the BATC streamer: for "
-                               "batc.org.uk/live/g4fre it is g4fre. Press TEXT for an on-screen keyboard. "
-                               "It goes at the top of the Lynx list, marked LIVE while it is streaming."))
+        self["help"] = Label(_("A BATC stream by its name: for batc.org.uk/live/g4fre, g4fre (marked LIVE "
+                               "while it streams). Or any stream by its whole address, such as "
+                               "srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo or rtmp://server/live/name. "
+                               "Press TEXT for an on-screen keyboard. It goes at the top of the Lynx list."))
         self["key_red"] = StaticText(_("Cancel"))
         self["key_green"] = StaticText(_("Save"))
         self["lynx_actions"] = ActionMap(["SetupActions", "ColorActions"], {
@@ -2625,15 +2652,19 @@ class AddStream(ConfigListScreen, Screen):
         }, -2)
 
     def keep(self):
-        key = self.key.value.strip()
-        # People paste or type the whole address: keep only its last part.
-        key = key.rstrip("/").split("/")[-1]
-        if not repeaters.STREAM_KEY.match(key):
-            self.session.open(MessageBox, _("Type the stream's name: the end of its address on the BATC "
-                                            "streamer, such as g4fre."), MessageBox.TYPE_ERROR)
+        got = repeaters.clean_stream(self.key.value)
+        if not got:
+            self.session.open(MessageBox, _("Type a BATC stream's name, such as g4fre, or a whole address "
+                                            "starting rtmp://, rtmps:// or srt://, with no spaces."),
+                              MessageBox.TYPE_ERROR)
             return
-        name = self.label.value.strip() or key.upper()
-        preset = {"name": name, "stream": key}
+        kind, value = got
+        if kind == "key":
+            name = self.label.value.strip() or value.upper()
+            preset = {"name": name, "stream": value}
+        else:
+            name = self.label.value.strip() or _default_name(value)
+            preset = {"name": name, "url": value}
         replacing = self.preset["name"] if self.preset else None
         try:
             repeaters.save_presets(repeaters.put_preset(repeaters.load_presets(), preset, replacing))

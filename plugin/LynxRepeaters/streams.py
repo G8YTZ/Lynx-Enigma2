@@ -153,6 +153,17 @@ def member_stream(streams, key, name=None):
     return {"name": name or key.upper(), "key": key, "url": RTMP % key, "repeater": False, "live": False}
 
 
+def url_stream(url, name):
+    """A stream preset by its whole address (rtmp://, rtmps:// or srt://),
+    in the shape the playing code uses. No key: it is not a BATC stream, so
+    no BATC chat follows it. An srt:// address plays with the SRT players,
+    and from a Lynx-Edge hub (streamid=read:<name>) gets the guide and
+    LynxFax read from the stream too. Whether it is live is not known
+    until it is played."""
+    return {"name": name, "key": None, "url": url, "repeater": False, "live": None,
+            "srt": url.lower().startswith("srt://"), "programme": None}
+
+
 def stream_only(streams, listed_calls, everything=False):
     """Streams BATC marks as repeaters that are live and match no repeater on
     the list (DB0OZ Bremen, say): one entry each, callsign and place split
