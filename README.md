@@ -187,7 +187,8 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 - **EXIT or red** (**Stop** or **Close menu**): Stops a tune in progress, or takes you back to the picture. Left alone for 10 seconds while something is playing, the list goes back to the picture by itself.
 - **Stream only:** Repeaters on the BATC streamer but not on the UK list (DB0OZ Bremen, say) are at the end; OK or yellow watches them.
 - **SRT stream:** A repeater hidden from the list (off air, say) whose SRT stream is live is at the end too, marked **SRT stream**; OK or yellow watches it. Lynx checks the SRT streams when the list opens and every 30 minutes; **MENU, Check the SRT streams now** does it at once.
-- **A member's stream:** **MENU, Add a BATC stream by its name**: type the end of its address on the BATC streamer (for batc.org.uk/live/g4fre, that is g4fre). It goes at the top of the list as a preset, marked LIVE while it is streaming; OK watches it.
+- **A member's stream:** **MENU, Add a stream**: type the end of its address on the BATC streamer (for batc.org.uk/live/g4fre, that is g4fre). It goes at the top of the list as a preset, marked LIVE while it is streaming; OK watches it.
+- **Any other stream:** **MENU, Add a stream** also takes a whole address starting `rtmp://`, `rtmps://` or `srt://`, such as `srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo`. It goes at the top of the list as a preset; OK watches it. An SRT stream from a Lynx-Edge hub brings its programme guide and LynxFax with it.
 
 **The Lynx bar,** while watching:
 - **The PPM:** At the left end of the bar, a BBC-style stereo peak programme meter, as on Lynx Rx: red needle for the left channel, green for the right, PPM 4 at -18 dBFS. On air only: it disappears on BATC streams.
