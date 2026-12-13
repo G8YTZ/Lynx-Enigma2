@@ -1305,3 +1305,77 @@ def test_lynxfax_flash():
     assert cells[3].ch == "A" and cells[5].ch == "B"
     m = ttx.layout(bytearray(b"\x13\x08\x7f\x09\x7f") + bytearray(b" " * 35))
     assert m[2].mosaic == 63 and m[2].flash and m[4].mosaic == 63 and not m[4].flash
+
+
+def test_revive_a_stalled_srt_stream():
+    """A frozen SRT stream is played again by itself; a moving one, a satellite
+    channel or an RTMP stream is left alone (GB3JT on a Zgemma, 13 Dec 2026)."""
+    from LynxRepeaters import revive
+
+    class Ref(object):
+        def __init__(self, stype, path):
+            self.type, self.path = stype, path
+
+        def getPath(self):
+            return self.path
+
+        def toString(self):
+            return "%d:%s" % (self.type, self.path)
+
+        def getName(self):
+            return "GB3JT"
+
+    class Seek(object):
+        pos = 0
+
+        def getPlayPosition(self):
+            return (0, Seek.pos)
+
+    class Service(object):
+        def seek(self):
+            return Seek()
+
+    class Nav(object):
+        def __init__(self, ref):
+            self.ref, self.calls = ref, []
+
+        def getCurrentlyPlayingServiceReference(self):
+            return self.ref
+
+        def getCurrentService(self):
+            return Service()
+
+        def stopService(self):
+            self.calls.append("stop")
+
+        def playService(self, ref):
+            self.calls.append("play")
+
+    class Session(object):
+        def __init__(self, ref):
+            self.nav = Nav(ref)
+
+    clock = [1000.0]
+    real = revive.time.time
+    revive.time.time = lambda: clock[0]
+    try:
+        def run(ref, moving, seconds=30):
+            s = Session(ref)
+            r = revive.Revive(s)
+            for _ in range(seconds // 2):
+                if moving:
+                    Seek.pos += 90000
+                r.tick()
+                if r.pending is not None:
+                    r._play_again()
+                clock[0] += 2
+            return s.nav.calls
+
+        srt = Ref(5001, "srt%3a//watch.lynx-datv.uk%3a8890?streamid=read%3agb3jt-1")
+        assert run(srt, moving=True) == []
+        calls = run(srt, moving=False)
+        assert calls[:2] == ["stop", "play"] and calls.count("stop") <= 2     # GAP_S apart
+        assert run(Ref(5001, "rtmp://rtmp.batc.org.uk/live/gb3oo"), moving=False) == []
+        assert run(Ref(1, ""), moving=False) == []
+    finally:
+        revive.time.time = real
