@@ -605,8 +605,8 @@ class RepeaterList(Screen):
         self.sync.listeners.append(self._streams_updated)
         self.onClose.append(lambda: self.sync.listeners.remove(self._streams_updated))
         self.srt = sync.get_srt()
-        self.srt.listeners.append(self.refresh)
-        self.onClose.append(lambda: self.srt.listeners.remove(self.refresh))
+        self.srt.listeners.append(self._srt_updated)
+        self.onClose.append(lambda: self.srt.listeners.remove(self._srt_updated))
         self.onLayoutFinish.append(self.refresh)
         self.onLayoutFinish.append(self._adopt_playing)
         self.welcome_timer, self._wlt = _timer(self._welcome_now)
@@ -702,10 +702,25 @@ class RepeaterList(Screen):
             return
         self.checking = False
         if self.sync.last_error:
-            self["status"].setText(_("Could not reach BATC: %s") % self.sync.last_error)
+            self.batc_said = _("Could not reach BATC: %s") % self.sync.last_error
         else:
-            self["status"].setText(_("BATC checked at %s: %d streams live") % (
-                time.strftime("%H:%M"), len(streams.live_only(self.sync.streams))))
+            self.batc_said = _("BATC checked at %s: %d streams live") % (
+                time.strftime("%H:%M"), len(streams.live_only(self.sync.streams)))
+        self["status"].setText(self.batc_said)
+        # Then the SRT streams, straight after (Justin, 15 Dec 2026): one
+        # press of 0 brings the whole list up to date.
+        if self.srt.repeaters:
+            self.checking_srt = True
+            self["status"].setText(self.batc_said + _("; checking SRT..."))
+            self.srt.refresh()
+
+    def _srt_updated(self):
+        self.refresh()
+        if not getattr(self, "checking_srt", False):
+            return
+        self.checking_srt = False
+        self["status"].setText((getattr(self, "batc_said", "") + "; " if getattr(self, "batc_said", "") else "")
+                               + _("SRT: %d live") % len(self.srt.live))
 
     def _stream_for(self, e):
         return streams.for_call(self.sync.streams, e["call"]) if cfg.streams.value else None
