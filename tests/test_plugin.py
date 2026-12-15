@@ -1388,3 +1388,16 @@ def test_revive_a_stalled_srt_stream():
         assert run(Ref(1, ""), moving=False) == []
     finally:
         revive.time.time = real
+
+
+def test_guide_now_note_until():
+    """More than an hour left reads as the end time, not hundreds of minutes
+    (a Media player clip with nothing after it: Justin, 15 Dec 2026)."""
+    import time
+    from LynxRepeaters import guide
+    now = 1797370020                                  # Tue 21:27 UTC
+    long_one = {"begin": now - 60, "duration": 334 * 60, "title": "Clip"}
+    short = {"begin": now - 60, "duration": 13 * 60, "title": "Short"}
+    assert guide.columns(long_one, now, time.gmtime)[2] == "now, until 03:00"
+    assert guide.columns(short, now, time.gmtime)[2] == "now, 12 min left"
+    assert guide.row(long_one, now, time.gmtime).endswith("(now, until 03:00)")

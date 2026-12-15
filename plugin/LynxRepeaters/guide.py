@@ -82,6 +82,18 @@ def is_now(e, now):
     return e["begin"] <= now < e["begin"] + e["duration"]
 
 
+def now_note(e, now, localtime=time.localtime):
+    """"now, 12 min left" in the last hour; "now, until 03:00" before that.
+    A Media player clip with nothing scheduled after it runs for hours in
+    the guide (Lynx-Tx gives it six), and "now, 333 min left" read oddly
+    (Justin, 15 Dec 2026)."""
+    end = e["begin"] + e["duration"]
+    left = max(0, (end - now + 59) // 60)
+    if left > 60:
+        return "now, until %s" % time.strftime("%H:%M", localtime(end))
+    return "now, %d min left" % left
+
+
 def row(e, now, localtime=time.localtime):
     """One line of the guide: day, start, title, and the length when it is
     not an hour; "now" with the minutes left for the one running."""
@@ -90,8 +102,7 @@ def row(e, now, localtime=time.localtime):
     hhmm = time.strftime("%H:%M", t)
     mins = e["duration"] // 60
     if is_now(e, now):
-        left = max(0, (e["begin"] + e["duration"] - now + 59) // 60)
-        tail = "  (now, %d min left)" % left
+        tail = "  (%s)" % now_note(e, now, localtime)
     else:
         tail = "" if mins == 60 else "  (%d min)" % mins
     return "%s %s   %s%s" % (day, hhmm, e["title"], tail)
@@ -104,7 +115,7 @@ def columns(e, now, localtime=time.localtime):
     when = "%s %s" % (time.strftime("%a", t), time.strftime("%H:%M", t))
     mins = e["duration"] // 60
     if is_now(e, now):
-        note = "now, %d min left" % max(0, (e["begin"] + e["duration"] - now + 59) // 60)
+        note = now_note(e, now, localtime)
     else:
         note = "" if mins == 60 else "%d min" % mins
     return when, e["title"], note
