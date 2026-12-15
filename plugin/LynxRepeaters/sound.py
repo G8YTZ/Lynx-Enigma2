@@ -44,11 +44,13 @@ def from_description(text):
 
 
 def label(codec, channels=None):
-    """The badge: "AC3", "AC3 5.1", "AAC"... Channels only when more than
-    stereo: stereo is what everyone expects."""
+    """The badge: "AC3 2.0", "AC3 5.1", "AAC 2.0"... The channels whenever
+    they are known, stereo too (Justin, 15 Dec 2026: Lynx-Tx sends AC-3 as
+    2.0 or 5.1 by programme, and the badge should say which, as the Lynx
+    Deck's does); just the codec until the first frame has been read."""
     if not codec:
         return ""
-    if channels and channels not in ("1.0", "2.0", "1+1"):
+    if channels:
         return "%s %s" % (codec, channels)
     return codec
 
@@ -210,7 +212,11 @@ class Scanner(object):
             return
         i = pos + 9 + p[pos + 8]
         info = self.found.get(prog)
-        if not info or info.get("channels") or not info.get("codec"):
+        # Every frame, not only the first: Lynx-Tx changes AC-3 between 2.0
+        # and 5.1 on the same PID with no change to the PMT, and the badge
+        # stayed on what it read first (15 Dec 2026). A header is a few
+        # bytes into the first packet of each PES: cheap.
+        if not info or not info.get("codec"):
             return
         codec = info["codec"]
         while i < 186:

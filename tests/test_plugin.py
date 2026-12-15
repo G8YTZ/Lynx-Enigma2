@@ -1147,7 +1147,16 @@ def test_sound_badge():
     assert sound.video_label("HEVC", 2160) == "HEVC 4K" and sound.video_label("AVC", 1080) == "AVC HD"
     assert sound.video_label(None, 576) == "SD" and sound.video_label("MPEG2") == "MPEG2"
     assert sound.label("AC3", "5.1") == "AC3 5.1"
-    assert sound.label("AAC", "2.0") == "AAC"
+    assert sound.label("AAC", "2.0") == "AAC 2.0" and sound.label("AC3", "2.0") == "AC3 2.0"
+    assert sound.label("AC3") == "AC3"
+    # Lynx-Tx's 5.1 mode: the same PID turning from AC-3 5.1 to 2.0 (acmod 2,
+    # dsurmod, lfeon 0), no new PMT: the badge follows.
+    frame2 = bytearray([0x0B, 0x77, 0, 0, 0x1C, 0x40, 0x40, 0x00])
+    body2 = bytearray([0x47, 0x41, 0x02, 0x11]) + pes + frame2
+    s.feed(bytes(body2 + bytearray([0xFF] * (188 - len(body2)))))
+    assert s.info()["channels"] == "2.0"
+    s.feed(audio)
+    assert s.info()["channels"] == "5.1"
     assert sound.from_description("AC3+") == "E-AC3"
     assert sound.from_description("A_MPEG/L3") == "MP3"
     assert sound.from_description("MPEG") == "MP2"
