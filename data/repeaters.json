@@ -4,7 +4,7 @@
   "https://ukrepeater.net/tvrepeaterlist.html",
   "https://wiki.batc.org.uk/UK_ATV_repeaters"
  ],
- "updated": "2026-10-20",
+ "updated": "2026-12-19",
  "repeaters": [
   {
    "call": "GB3CT",
@@ -603,6 +603,32 @@
      "source": "BATC wiki"
     }
    ]
+  },
+  {
+   "call": "GB3UV",
+   "town": "Caernarfon",
+   "locator": "IO73",
+   "lat": null,
+   "lon": null,
+   "keeper": "GW7BZY",
+   "www": null,
+   "status": "off",
+   "outputs": [
+    {
+     "freq_mhz": 1304.0,
+     "mode": null,
+     "sr_ks": null,
+     "fec": null,
+     "codec": null,
+     "source": "ETCC, 19 Dec 2026 (site Carmel)"
+    }
+   ],
+   "srt": {
+    "host": "watch.lynx-datv.uk",
+    "port": 8890,
+    "name": "gb3uv",
+    "programmes": 1
+   }
   },
   {
    "call": "GB3VL",
