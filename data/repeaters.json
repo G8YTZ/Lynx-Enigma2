@@ -616,11 +616,11 @@
    "outputs": [
     {
      "freq_mhz": 1304.0,
-     "mode": null,
+     "mode": "DVB-S2",
      "sr_ks": 1000,
-     "fec": null,
-     "codec": null,
-     "source": "G8YTZ, 19 Dec 2026 (ETCC frequency; 1000 kS/s, site Carmel)"
+     "fec": "2/3",
+     "codec": "H.265",
+     "source": "G8YTZ, 19 Dec 2026 (ETCC frequency; Lynx-Tx, 1000 kS/s, FEC 2/3 suggested; site Carmel)"
     }
    ],
    "srt": {
