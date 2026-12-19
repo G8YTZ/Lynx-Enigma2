@@ -617,10 +617,10 @@
     {
      "freq_mhz": 1304.0,
      "mode": null,
-     "sr_ks": null,
+     "sr_ks": 1000,
      "fec": null,
      "codec": null,
-     "source": "ETCC, 19 Dec 2026 (site Carmel)"
+     "source": "G8YTZ, 19 Dec 2026 (ETCC frequency; 1000 kS/s, site Carmel)"
     }
    ],
    "srt": {
