@@ -199,6 +199,7 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 - **OK:** Hides or shows the bar.
 - **The EPG badge:** A small red **EPG** beside the signal figure when the programme you are watching has a guide, on air or over SRT: press EPG.
 - **EPG:** The programme guide for the repeater you are watching, when it sends one (GB3OO does: now, next and the week ahead). Up and down move through it, with the details of each programme at the right; EPG again or EXIT closes it. Also from the list and from **MENU, Programme guide**. Just after a repeater starts sending a guide, only now and next may show: the rest arrives within the hour, or at once if you tune the repeater again. Over SRT the guide comes from the stream itself (see [Watching over SRT](#watching-over-srt)). BATC streams carry no guide.
+- **AUDIO:** Swaps the sound between the programme and the repeater's **2m receiver**, when the repeater sends it (Lynx-Tx's 2m receiver track). Every tune starts on the programme's sound; the bar says which you have, and the sound badge reads **2m RX** while the 2m receiver plays. Held down, the box's own list of sound tracks.
 - **Green and yellow:** The same repeater the other way, without going back to the list: **green** watches it on air, **yellow** its BATC stream (when it is streaming). Yellow again on the stream swaps between gstplayer and exteplayer3.
 - **EXIT:** Back to the list.
 

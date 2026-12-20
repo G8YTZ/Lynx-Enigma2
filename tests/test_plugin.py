@@ -1305,3 +1305,53 @@ def test_lynxfax_flash():
     assert cells[3].ch == "A" and cells[5].ch == "B"
     m = ttx.layout(bytearray(b"\x13\x08\x7f\x09\x7f") + bytearray(b" " * 35))
     assert m[2].mosaic == 63 and m[2].flash and m[4].mosaic == 63 and not m[4].flash
+
+
+def test_audio_key_tracks():
+    """The Audio key (Justin, 20 Dec 2026): the programme's sound, then
+    Lynx-Tx's 2m receiver (language code "2m " as sent), and back."""
+    from LynxRepeaters import tracks, ppm
+
+    class Info(object):
+        def __init__(self, lang, pid):
+            self.lang, self.pid = lang, pid
+
+        def getLanguage(self):
+            return self.lang
+
+        def getPID(self):
+            return self.pid
+
+    class Tracks(object):
+        def __init__(self, infos, cur=0):
+            self.infos, self.cur = infos, cur
+
+        def getNumberOfTracks(self):
+            return len(self.infos)
+
+        def getTrackInfo(self, i):
+            return self.infos[i]
+
+        def getCurrentTrack(self):
+            return self.cur
+
+    t = Tracks([Info("eng", 0x102), Info("2m ", 0x104)], cur=1)
+    n, cur, found = tracks.info(t)
+    assert (n, cur, found) == (2, 1, [("eng", 0x102), ("2m ", 0x104)])
+    assert tracks.next_track(2, 0) == 1 and tracks.next_track(2, 1) == 0
+    assert tracks.next_track(3, 2) == 0
+    assert tracks.next_track(1, 0) is None and tracks.next_track(0, -1) is None
+    assert tracks.name(0, "eng") == "Programme sound"
+    assert tracks.name(1, "2m ") == "2m receiver"
+    assert tracks.name(1, "") == "Sound track 2"
+    assert tracks.badge(1, "2m ") == "2m RX" and tracks.badge(0, "eng") is None
+    assert tracks.info(None) == (0, -1, [])
+    # The PPM meters the track playing: its PID, mapped by PID in ffmpeg.
+    data = {"adapter": 0, "demux": 0, "default_audio_pid": 0x102,
+            "pids": [(0x101, "video"), (0x102, "audio"), (0x104, "audio"), (0x100, "pmt")]}
+    assert ppm.tap_plan(data) == (0, 0, [0, 0x100, 0x102])
+    assert ppm.tap_plan(data, 0x104) == (0, 0, [0, 0x100, 0x104])
+    assert ppm.tap_plan(data, 0x999) == (0, 0, [0, 0x100, 0x102])
+    cmd = ppm.command("pipe:0", pid=0x104)
+    assert cmd[cmd.index("-map") + 1] == "0:i:260"
+    assert ppm.command("pipe:0")[ppm.command("pipe:0").index("-map") + 1] == "0:a:0"

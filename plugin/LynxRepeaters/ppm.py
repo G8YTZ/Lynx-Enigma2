@@ -154,14 +154,16 @@ def pes_filter(pid):
     return struct.pack("=H2xIIII", pid, DMX_IN_FRONTEND, DMX_OUT_TSDEMUX_TAP, DMX_PES_OTHER, 0)
 
 
-def tap_plan(data):
+def tap_plan(data, want=None):
     """From Enigma2's getStreamingData() dict: (adapter, demux, [PAT, PMT,
-    sound]) for the programme's sound, or None if there is no sound to meter."""
+    sound]) for the programme's sound, or None if there is no sound to meter.
+    want: the PID of the track playing (the Audio key may have chosen the
+    second), when it is one of the programme's."""
     if not data or "demux" not in data:
         return None
     pids = dict((kind, pid) for pid, kind in reversed(data.get("pids") or []))
     sounds = [pid for pid, kind in data.get("pids") or [] if kind == "audio"]
-    sound = data.get("default_audio_pid", -1)
+    sound = want if want in sounds else data.get("default_audio_pid", -1)
     if sound is None or sound < 0 or sound not in sounds:
         sound = sounds[0] if sounds else None
     if sound is None or "pmt" not in pids or data["demux"] < 0:
@@ -169,9 +171,11 @@ def tap_plan(data):
     return int(data.get("adapter", 0) or 0), int(data["demux"]), [0, pids["pmt"], sound]
 
 
-def command(url, output=("null", None)):
+def command(url, output=("null", None), pid=None):
     """ffmpeg, reading one programme's sound and printing per-block peaks.
-    url "pipe:0" means transport stream on standard input (the demux tap)."""
+    url "pipe:0" means transport stream on standard input (the demux tap).
+    pid: the sound by its PID (the tap carries one track, but the PMT lists
+    every track, and the first may be one with no packets here)."""
     # No forcing to stereo: that mixed a mono programme into both channels
     # 3 dB down. Mono reads on channel 1 and the reader shows it on both
     # needles; 5.1 meters its front pair, which ffmpeg puts first.
@@ -185,7 +189,7 @@ def command(url, output=("null", None)):
             "-flags", "low_delay",
             "-analyzeduration", "700000", "-probesize", "400000", "-drc_scale", "0"
             ] + (["-f", "mpegts"] if url == "pipe:0" else []) + [
-            "-i", url, "-vn", "-sn", "-dn", "-map", "0:a:0", "-af", af,
+            "-i", url, "-vn", "-sn", "-dn", "-map", "0:i:%d" % pid if pid else "0:a:0", "-af", af,
             "-metadata", "comment=" + MARKER] + (
         ["-f", "null", "-"] if output[0] == "null" else ["-c:a", output[1], "-f", output[0], "-y", "/dev/null"])
 

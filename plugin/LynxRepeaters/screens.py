@@ -37,7 +37,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import dolby, guide, repeaters, sound, srt, streams, sync
+from . import dolby, guide, repeaters, sound, srt, streams, sync, tracks
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -375,7 +375,8 @@ class PPMMeter(object):
         where = "pipe:0" if tap else (source[2] if source[0] == "tap" else source[1])
         try:
             with open(self.ERRORS, "w") as errors:
-                self.proc = subprocess.Popen(command(where, _discard_format()), stdout=subprocess.PIPE, stderr=errors,
+                self.proc = subprocess.Popen(command(where, _discard_format(), source[1][2][2] if tap else None),
+                                             stdout=subprocess.PIPE, stderr=errors,
                                              stdin=subprocess.PIPE if tap else None, preexec_fn=os.setsid)
         except (OSError, ValueError) as e:
             log("PPM: could not start ffmpeg: %s" % e)
@@ -1673,6 +1674,16 @@ class LynxBar(Screen):
             "cancel": lambda: self.close(False),
         }, -1)
         self["teletext"] = _teletext_actions(self.teletext)
+        # The Audio key (Justin, 20 Dec 2026): the next sound track, so the
+        # programme and Lynx-Tx's 2m receiver swap; held, Enigma2's own list.
+        self["audio"] = ActionMap(["InfobarAudioSelectionActions"], {
+            "audioSelection": self.next_sound,
+            "audioSelectionLong": self.sound_list,
+        }, -1)
+        self.main_sound_set = False       # this tune started on the programme's sound
+        self.sound_note = None            # "Sound: 2m receiver", for a few seconds
+        self.sound_timer, self._soundc = _timer(self._sound_note_end)
+        self.onClose.append(self.sound_timer.stop)
         # CH+/CH- and the up/down arrows step through Lynx's own list. The
         # channel keys' action names differ between images, so all are bound.
         nxt, prv = lambda: self._zap(1), lambda: self._zap(-1)
@@ -1737,6 +1748,8 @@ class LynxBar(Screen):
         self.entry, self.notice_text = entry, None
         self.guide_mode, self.guide_line, self.now_key = False, "", None
         self.txt_told = False             # a new tune: say LynxFax again if it has it
+        self.main_sound_set = False       # a new tune: back to the programme's sound
+        self.sound_note = None
         if entry.get("pending"):
             self.notice_text = _("Tuning...")
         self.update()
@@ -1796,7 +1809,10 @@ class LynxBar(Screen):
             from .ppm import tap_plan
             service = self.session.nav.getCurrentService()
             stream = service and service.stream()
-            plan = tap_plan(stream and stream.getStreamingData())
+            # The track playing: the Audio key may have chosen the 2m receiver.
+            n, cur, found = tracks.info(service and service.audioTracks())
+            want = found[cur][1] if 0 <= cur < len(found) else None
+            plan = tap_plan(stream and stream.getStreamingData(), want)
         except Exception:
             plan = None
         if plan:
@@ -1879,7 +1895,9 @@ class LynxBar(Screen):
         else:
             db = signal(self.session)[0]
             self["signal"].setText(signal_text(self.session, self._margin(db)))
-        if self.guide_mode and self.guide_line:
+        if self.sound_note:
+            self["tech"].setText(self.sound_note)
+        elif self.guide_mode and self.guide_line:
             self["tech"].setText(self.guide_line)
         else:
             self["tech"].setText(self._tech(p))
@@ -2099,9 +2117,22 @@ class LynxBar(Screen):
             return
         live = None
         try:
-            tracks = self.session.nav.getCurrentService().audioTracks()
-            if tracks and tracks.getNumberOfTracks() > 0:
-                live = sound.from_description(tracks.getTrackInfo(tracks.getCurrentTrack()).getDescription())
+            at = self.session.nav.getCurrentService().audioTracks()
+            n, cur, found = tracks.info(at)
+            if n > 1 and not self.main_sound_set:
+                # Every tune starts on the programme's own sound, whatever
+                # the box remembered for this channel from last time.
+                self.main_sound_set = True
+                if cur > 0:
+                    at.selectTrack(0)
+                    log("sound: back to the programme's sound (was track %d)" % (cur + 1))
+                    n, cur, found = tracks.info(at)
+            if n > 0:
+                special = tracks.badge(cur, found[cur][0]) if 0 <= cur < n else None
+                if special:
+                    self._snd_badge(special)
+                    return
+                live = sound.from_description(at.getTrackInfo(at.getCurrentTrack()).getDescription())
         except Exception:
             live = None
         seen = {}
@@ -2163,6 +2194,50 @@ class LynxBar(Screen):
             # 21 Oct 2026: 20 % at both -39 and -40 dB). The eye still can.
             return text + "   " + _("below %d dBm") % LEVEL_FLOOR_DBM
         return text + "   %.0f dBm" % dbm
+
+    def next_sound(self):
+        """Audio: the next sound track, round to the first; with Lynx-Tx's 2m
+        receiver on, the programme and the 2m receiver swap. The bar shows
+        which for a few seconds."""
+        try:
+            at = self.session.nav.getCurrentService().audioTracks()
+        except Exception:
+            at = None
+        n, cur, found = tracks.info(at)
+        to = tracks.next_track(n, cur)
+        if to is None:
+            self._sound_note(_("Only one sound track") if n == 1 else _("No sound to choose"))
+            return
+        self.main_sound_set = True        # the viewer's choice from here on
+        at.selectTrack(to)
+        log("sound: track %d of %d (%s)" % (to + 1, n, found[to][0] or "no language"))
+        self._sound_note(_("Sound: %s") % _(tracks.name(to, found[to][0])))
+
+    def sound_list(self):
+        """Audio held: Enigma2's own list of sound tracks."""
+        try:
+            from Screens.AudioSelection import AudioSelection
+            self.session.open(AudioSelection, infobar=None)
+        except Exception as e:
+            log("sound: Enigma2's sound track list would not open (%s)" % e)
+
+    def _sound_note(self, text):
+        """A word on the technical line for 4 s, the bar popped up if hidden."""
+        if self.entry.get("pending"):
+            return
+        if not self.visible:
+            self.visible, self.guide_mode = True, False
+            self.show()
+            self.popped = True
+        self.sound_note = text
+        self.update()
+        self.sound_timer.start(4000, True)
+
+    def _sound_note_end(self):
+        self.sound_note = None
+        if self.popped:
+            self._pop_end()
+        self.update()
 
     def toggle(self):
         """OK: the bar, then now and next (when there is a guide), then
