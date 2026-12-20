@@ -328,11 +328,14 @@ class SrtGuide(object):
             ok = False
         # HE-AAC v2 says mono in its header (Peter's 70 cm 720p read "AAC 1.0"
         # over SRT, 20 Dec 2026): ask ffmpeg what it decodes.
-        if any(v.get("codec") == "AAC" and v.get("channels") == "1.0" for v in sc.found.values()):
-            n = sound.probe_channels(kept)
-            log("SRT guide: AAC 1.0 in the header, ffmpeg decodes %s channel(s)" % (n or "?"))
-            for k, v in sc.found.items():
-                sc.found[k] = sound.decoded_fix(v, n)
+        try:
+            if any(v.get("codec") == "AAC" and v.get("channels") == "1.0" for v in sc.found.values()):
+                n = sound.probe_channels(kept)
+                log("SRT guide: AAC 1.0 in the header, ffmpeg decodes %s channel(s)" % (n or "?"))
+                for k in list(sc.found):
+                    sc.found[k] = sound.decoded_fix(sc.found[k], n)
+        except Exception as e:             # never lose the read over it
+            log("SRT guide: channel check failed: %s" % e)
         self._result = (src, ok, r.services, r.sections, sc.found)
 
     def _check(self):                      # Enigma2's thread
