@@ -272,7 +272,9 @@ class SrtGuide(object):
         found = self.sounds.get(self.src) or {}
         if not found:
             return {}
-        if self.sid is None:
+        if self.sid is None or (self.sid not in found and len(found) == 1):
+            # One programme in the stream: it is the one watched, whatever
+            # its number (GB3UV's is not 1: no badge details, 20 Dec 2026).
             return found[min(found)]
         return found.get(self.sid, {})
 

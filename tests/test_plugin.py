@@ -1438,3 +1438,14 @@ def test_video_badge_720p():
     from LynxRepeaters import sound
     assert sound.video_label("HEVC", 720) == "HEVC 720p"
     assert sound.video_label("AVC", 1080) == "AVC HD"
+
+
+def test_srt_sound_with_one_programme_of_another_number():
+    """GB3UV: one programme, not numbered 1; the badge still gets its sound."""
+    from LynxRepeaters import sync
+    g = sync.SrtGuide.__new__(sync.SrtGuide)
+    g.src, g.sid = ("h", 1, "gb3uv"), 1
+    g.sounds = {g.src: {4: {"codec": "AAC", "channels": "2.0"}}}
+    assert g.sound_info()["channels"] == "2.0"
+    g.sounds = {g.src: {4: {"codec": "AAC"}, 5: {"codec": "AC3"}}}
+    assert g.sound_info() == {}
