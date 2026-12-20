@@ -176,6 +176,7 @@ class SrtGuide(object):
     FRESH_S = 25 * 60          # a guide read this recently is not read ahead again
     SHORT_S = 8                # a now-and-next read
     SHORT_QUIET_S = 3
+    KEEP_BYTES = 400000        # the start of each read, for ffmpeg to say how many channels AAC decodes to
     STALE_GAP_S = 15           # not more often than this
 
     def __init__(self):
@@ -307,6 +308,7 @@ class SrtGuide(object):
         quiet = quiet or self.QUIET_S
         r = eit.Reader()
         sc = sound.Scanner()               # the sound badge's codec and channels, while we are here
+        kept = bytearray()                 # the start of the stream, for ffmpeg (HE-AAC v2)
         mark = [time.time(), 0]
 
         def enough():
@@ -318,10 +320,19 @@ class SrtGuide(object):
             def feed(data):
                 r.feed(data)
                 sc.feed(data)
+                if len(kept) < self.KEEP_BYTES:
+                    kept.extend(data)
             ok = srt.read(src, seconds, feed, enough)
         except Exception as e:
             log("SRT guide: %s" % e)
             ok = False
+        # HE-AAC v2 says mono in its header (Peter's 70 cm 720p read "AAC 1.0"
+        # over SRT, 20 Dec 2026): ask ffmpeg what it decodes.
+        if any(v.get("codec") == "AAC" and v.get("channels") == "1.0" for v in sc.found.values()):
+            n = sound.probe_channels(kept)
+            log("SRT guide: AAC 1.0 in the header, ffmpeg decodes %s channel(s)" % (n or "?"))
+            for k, v in sc.found.items():
+                sc.found[k] = sound.decoded_fix(v, n)
         self._result = (src, ok, r.services, r.sections, sc.found)
 
     def _check(self):                      # Enigma2's thread

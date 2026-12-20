@@ -1420,3 +1420,15 @@ def test_he_aac_v2_reads_stereo():
     r.line("lavfi.astats.1.Peak_level=-20.0")
     r.line("pts_time:0.006")
     assert r.decoded == 1
+
+
+def test_ffmpeg_channels_for_srt():
+    """Over SRT ffmpeg's stream listing says what HE-AAC v2 decodes to."""
+    from LynxRepeaters import sound
+    text = ("Input #0, mpegts, from 'pipe:0':\n"
+            "  Stream #0:0[0x100]: Video: hevc (Main) ([36][0][0][0] / 0x0024), yuv420p(tv), 1280x720\n"
+            "  Stream #0:1[0x101]: Audio: aac (HE-AACv2) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp, 31 kb/s\n")
+    assert sound.ffmpeg_channels(text) == 2
+    assert sound.ffmpeg_channels(text.replace("stereo", "mono")) == 1
+    assert sound.ffmpeg_channels(text.replace("stereo", "5.1(side)")) == 0
+    assert sound.ffmpeg_channels("") == 0

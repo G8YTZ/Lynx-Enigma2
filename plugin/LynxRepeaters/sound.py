@@ -68,6 +68,45 @@ def decoded_fix(info, decoded):
     return info
 
 
+_LAYOUTS = {"mono": 1, "stereo": 2}
+
+
+def ffmpeg_channels(text):
+    """Channels ffmpeg decodes for the first AAC stream, from its stream
+    listing ("Audio: aac (HE-AACv2), 48000 Hz, stereo, fltp"), or 0."""
+    for line in (text or "").splitlines():
+        if "Audio: aac" in line:
+            for part in line.split(","):
+                n = _LAYOUTS.get(part.strip().split(" ")[0])
+                if n:
+                    return n
+            return 0
+    return 0
+
+
+def probe_channels(ts, timeout=8):
+    """Run the box's ffmpeg over these transport stream bytes and return the
+    channels it decodes from the first AAC stream (2 for HE-AAC v2), or 0.
+    For SRT, where there is no PPM: the guide reads keep a little of the
+    stream for this. Blocks: call it from a thread."""
+    import subprocess
+    import threading
+    try:
+        p = subprocess.Popen(["ffmpeg", "-nostdin", "-hide_banner", "-f", "mpegts", "-i", "pipe:0"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except (OSError, ValueError):
+        return 0
+    t = threading.Timer(timeout, p.kill)
+    t.start()
+    try:
+        _, err = p.communicate(bytes(ts))
+    except Exception:
+        return 0
+    finally:
+        t.cancel()
+    return ffmpeg_channels(err.decode("latin-1"))
+
+
 def picture(height):
     """The picture size as a badge word: 4K, HD, 720, SD."""
     if not height:
