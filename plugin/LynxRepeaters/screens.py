@@ -1283,7 +1283,7 @@ class RepeaterList(Screen):
 
 # The badges, left to right, 50 px nearer MER than they were (Justin, 10 Dec
 # 2026): LynxFax (red, as the button that opens it), video, sound, EPG (blue).
-TXT_X, VID_X, SND_X, EPG_X = 742, 866, 984, 1102
+TXT_X, VID_X, SND_X, EPG_X = 712, 836, 984, 1102
 BADGE_GAP = 12        # between the town and distance and the first badge
 WHERE_END = VID_X - BADGE_GAP   # where the town and distance stop without LynxFax
 SIGNAL_X = EPG_X + 88           # MER, right-aligned up to 1650
@@ -1313,8 +1313,8 @@ def _bar_skin(with_ppm):
   <widget zPosition="1" name="call" position="%d,8" size="%d,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
   <widget zPosition="1" name="txt_badge" position="%d,24" size="116,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
-  <widget zPosition="1" name="vid_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
-  <widget zPosition="1" name="snd_badge" position="%d,24" size="110,40" font="Regular;24" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
+  <widget zPosition="1" name="vid_badge" position="%d,24" size="140,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
+  <widget zPosition="1" name="snd_badge" position="%d,24" size="110,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
   <widget zPosition="1" name="epg_badge" position="%d,24" size="78,40" font="Regular;26" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#007b2fbe"/>
   <widget zPosition="1" name="signal" position="%d,8" size="%d,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
