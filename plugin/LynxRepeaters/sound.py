@@ -116,7 +116,7 @@ def picture(height):
     if height >= 1000:
         return "HD"
     if height >= 700:
-        return "720"
+        return "720p"
     return "SD"
 
 

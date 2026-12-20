@@ -1432,3 +1432,9 @@ def test_ffmpeg_channels_for_srt():
     assert sound.ffmpeg_channels(text.replace("stereo", "mono")) == 1
     assert sound.ffmpeg_channels(text.replace("stereo", "5.1(side)")) == 0
     assert sound.ffmpeg_channels("") == 0
+
+
+def test_video_badge_720p():
+    from LynxRepeaters import sound
+    assert sound.video_label("HEVC", 720) == "HEVC 720p"
+    assert sound.video_label("AVC", 1080) == "AVC HD"
