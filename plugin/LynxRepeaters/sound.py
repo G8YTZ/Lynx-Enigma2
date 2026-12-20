@@ -55,6 +55,19 @@ def label(codec, channels=None):
     return codec
 
 
+def decoded_fix(info, decoded):
+    """HE-AAC v2 (parametric stereo) says mono in its ADTS header: the
+    stereo is rebuilt from side information inside the frames, so the
+    header's channel setting is 1 while every decoder plays two channels.
+    Peter's 70 cm 720p signal (20 Dec 2026) read "AAC 1.0" here and
+    "AAC 2.0" on Apple TV, which counts VLC's decoded channels. When the
+    PPM's ffmpeg decodes two channels from an "AAC 1.0" header, it is 2.0."""
+    if info.get("codec") == "AAC" and info.get("channels") == "1.0" and decoded >= 2:
+        info = dict(info)
+        info["channels"] = "2.0"
+    return info
+
+
 def picture(height):
     """The picture size as a badge word: 4K, HD, 720, SD."""
     if not height:

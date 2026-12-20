@@ -1401,3 +1401,22 @@ def test_guide_now_note_until():
     assert guide.columns(long_one, now, time.gmtime)[2] == "now, until 03:00"
     assert guide.columns(short, now, time.gmtime)[2] == "now, 12 min left"
     assert guide.row(long_one, now, time.gmtime).endswith("(now, until 03:00)")
+
+
+def test_he_aac_v2_reads_stereo():
+    """HE-AAC v2's ADTS header says mono; ffmpeg decoding two channels makes it 2.0."""
+    from LynxRepeaters import ppm, sound
+    info = {"codec": "AAC", "channels": "1.0", "pid": 0x102}
+    assert sound.decoded_fix(info, 2)["channels"] == "2.0"
+    assert sound.decoded_fix(info, 1)["channels"] == "1.0"
+    assert sound.decoded_fix(info, 0)["channels"] == "1.0"
+    assert sound.decoded_fix({"codec": "AC3", "channels": "1.0"}, 2)["channels"] == "1.0"
+    assert info["channels"] == "1.0"
+    r = ppm.Reader()
+    for line in ("pts_time:0.002", "lavfi.astats.1.Peak_level=-20.0", "lavfi.astats.2.Peak_level=-20.0",
+                 "pts_time:0.004"):
+        r.line(line)
+    assert r.decoded == 2
+    r.line("lavfi.astats.1.Peak_level=-20.0")
+    r.line("pts_time:0.006")
+    assert r.decoded == 1

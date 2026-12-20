@@ -204,6 +204,7 @@ class Reader(object):
         self.block = []                  # channels heard in the block being read
         self.first = None                # (wall clock, pts) when the first block arrived
         self.lag = 0.0                   # how far the meter has fallen behind, seconds
+        self.decoded = 0                 # channels ffmpeg decodes (1 or 2), 0 until known
 
     def line(self, text):
         m = _PTS.search(text)
@@ -230,6 +231,8 @@ class Reader(object):
 
     def _end_block(self):
         """A mono programme has only channel 1: show it on both needles."""
+        if self.block:
+            self.decoded = 1 + max(ch for ch, _ in self.block)
         if len(self.block) == 1 and self.block[0][0] == 0:
             self.meters[1].update(self.block[0][1], self.dt)
         self.block = []
@@ -241,3 +244,4 @@ class Reader(object):
         for m in self.meters:
             m.level = SILENCE
         self.first, self.lag, self.last_pts = None, 0.0, None
+        self.decoded = 0

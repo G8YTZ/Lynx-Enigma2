@@ -399,7 +399,9 @@ class PPMMeter(object):
 
     def sound_info(self):
         """{"codec", "channels"} of the metered programme's sound, or {}."""
-        return self.scanner.info() if self.tap else {}
+        if not self.tap:
+            return {}
+        return sound.decoded_fix(self.scanner.info(), self.reader.decoded)
 
     def _read(self, proc):
         told = time.time()
