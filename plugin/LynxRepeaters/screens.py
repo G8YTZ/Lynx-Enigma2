@@ -1975,8 +1975,13 @@ class LynxBar(Screen):
             self.guide_mode = False
         if waiting:
             return
+        was = self.now_key
         pop, self.now_key, self.quiet_since = guide.follow(self.now_key, events, now,
                                                            self.quiet_since)
+        if self.now_key != was:           # to follow On air now on the box (21 Dec 2026)
+            cur = [e for e in events if guide.is_now(e, now)]
+            log("guide now: %r (was %r), text %r, pop %s, bar %s" % (
+                self.now_key, was, cur[0].get("short") if cur else None, pop, self.visible))
         if pop:
             station = guide.on_air_station(events, now)
             if station:
