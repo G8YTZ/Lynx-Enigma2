@@ -195,7 +195,11 @@ def follow(old, events, now, quiet_since):
         if quiet_since is None:
             return False, old, now
         return False, (NOTHING_ON if now - quiet_since >= SETTLE_S else old), quiet_since
-    pop = bool(old) and key != old and worth_a_pop(events, now)
+    # A station from Lynx-Tx's On air now always pops, whatever its length so
+    # far: it is extended a minute at a time and began at the second, so it
+    # can read under five minutes (GB3JT, 21 Dec 2026: 4 min 14 s, no pop).
+    pop = bool(old) and key != old and (worth_a_pop(events, now)
+                                        or bool(on_air_station(events, now)))
     return pop, key, None
 
 

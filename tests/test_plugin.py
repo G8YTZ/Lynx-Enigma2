@@ -950,6 +950,19 @@ def test_pop_when_a_station_appears_in_an_empty_guide():
     assert key == guide.NOTHING_ON and not pop
 
 
+def test_short_station_still_pops():
+    """A station 4 min 14 s long so far (Lynx-Tx extends it each minute)
+    still pops; an ordinary short programme does not."""
+    from LynxRepeaters import guide
+    t = 1797830926
+    prog = [guide.event(1, t - 600, 3600, "Philips PM5644 Test Card")]
+    st = [guide.event(9, t, 254, "G8YTZ Justin", "Live on GB3JT")]
+    still = [guide.event(3, t, 60, "Baddesley Clinton Hall Moat")]
+    old = guide.now_key(prog, t - 1)
+    assert guide.follow(old, st, t + 1, None)[0]
+    assert not guide.follow(old, still, t + 1, None)[0]
+
+
 def test_on_air_station_caption():
     """Lynx-Tx's On air now ("G8YTZ Justin", text "Live on GB3JT") is a
     station for the caption; an ordinary programme is not."""
