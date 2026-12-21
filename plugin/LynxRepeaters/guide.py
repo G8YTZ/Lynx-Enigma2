@@ -188,11 +188,13 @@ def follow(old, events, now, quiet_since):
     nothing has been on now since, or None."""
     key = now_key(events, now)
     if key is None:
-        if old is None:
-            if quiet_since is None:
-                return False, None, now
-            return False, (NOTHING_ON if now - quiet_since >= SETTLE_S else None), quiet_since
-        return False, NOTHING_ON, None
+        # Held SETTLE_S before it counts, also after a programme: Enigma2
+        # can lose Now for a moment as a new version of the guide comes in,
+        # and the caption popped again every minute as Lynx-Tx extended the
+        # station (GB3JT, 21 Dec 2026).
+        if quiet_since is None:
+            return False, old, now
+        return False, (NOTHING_ON if now - quiet_since >= SETTLE_S else old), quiet_since
     pop = bool(old) and key != old and worth_a_pop(events, now)
     return pop, key, None
 

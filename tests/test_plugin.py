@@ -941,7 +941,12 @@ def test_pop_when_a_station_appears_in_an_empty_guide():
     assert pop and key[1] == "G8YTZ Justin"
     pop, key, q = guide.follow(key, st, t + 31, q)
     assert not pop                                           # the same station: once
-    pop, key, q = guide.follow(key, [], t + 7 * 3600, q)     # gone: nothing on again
+    pop, key, q = guide.follow(key, [], t + 32, q)           # lost for a moment
+    assert not pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(key, st, t + 33, q)           # back: no second pop
+    assert not pop
+    pop, key, q = guide.follow(key, [], t + 7 * 3600, q)     # gone: nothing on again,
+    pop, key, q = guide.follow(key, [], t + 7 * 3600 + 16, q)   # once it has held
     assert key == guide.NOTHING_ON and not pop
 
 
