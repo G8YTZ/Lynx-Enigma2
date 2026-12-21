@@ -239,6 +239,7 @@ def _ppm_pixmaps():
 PPM_PIXMAPS = _ppm_pixmaps()
 PPM_MS = 50                            # the needles move 20 times a second
 POP_MS = 8000                          # a new programme: the bar shows its now and next this long
+CAPTION_MS = 8000                      # a new station on air: its callsign caption this long
 
 
 class DemuxTap(object):
@@ -1642,6 +1643,51 @@ class ChatOverlay(object):
         self.session.deleteDialog(self.dialog)
 
 
+class StationCaption(Screen):
+    """The station on the repeater now, as a lower-third caption over the
+    picture (Justin, 21 Dec 2026: "just a pop up with the call-sign" and
+    name, not the whole bar), like a broadcaster's name strap: the
+    callsign in yellow, the first name in white, on a dark panel above
+    where the Lynx bar sits. Shown when Lynx-Tx's On air now names a new
+    station in the guide, then gone after CAPTION_MS."""
+
+    skin = _scale(
+        '<screen name="LynxCaption" position="60,790" size="1000,110" zPosition="6" '
+        'flags="wfNoBorder" backgroundColor="#ff000000">'
+        '<eLabel position="0,0" size="1000,110" zPosition="1" backgroundColor="#20102a5c"/>'
+        '<eLabel position="0,0" size="12,110" zPosition="2" backgroundColor="#00f5c518"/>'
+        '<widget name="call" position="36,14" size="420,82" zPosition="3" font="Regular;64" '
+        'foregroundColor="#00f5c518" transparent="1" noWrap="1" valign="center"/>'
+        '<widget name="name" position="470,14" size="510,82" zPosition="3" font="Regular;56" '
+        'foregroundColor="#00ffffff" transparent="1" noWrap="1" valign="center"/>'
+        '</screen>')
+
+    def __init__(self, session):
+        Screen.__init__(self, session)
+        self["call"] = Label("")
+        self["name"] = Label("")
+        self.timer, self._t = _timer(self.hide)
+        self.onClose.append(self.timer.stop)
+
+    def station(self, title):
+        """title: "G8YTZ Justin" (callsign first, as Lynx-Tx writes it)."""
+        call, _sp, name = title.partition(" ")
+        self["call"].setText(call)
+        self["name"].setText(name.strip())
+        try:                              # the name straight after the callsign as drawn
+            w = self["call"].instance.calculateSize().width()
+            x = self["call"].instance.position().x()
+            self["name"].instance.move(ePoint(x + w + _px(28), self["name"].instance.position().y()))
+        except Exception:
+            pass
+        self.show()
+        self.timer.start(CAPTION_MS, True)
+
+
+def _px(n):
+    return int(round(n * _factor()))
+
+
 class LynxBar(Screen):
     skin = BAR_SKIN
 
@@ -1708,9 +1754,12 @@ class LynxBar(Screen):
         # info bar does; the now and next step only when the repeater sends a
         # guide. The bar pops up for a while when the programme changes.
         self.guide_mode, self.guide_line, self.now_key = False, "", None
+        self.quiet_since = None           # nothing on now since (guide.follow)
         self.popped = False
         self.pop_timer, self._popc = _timer(self._pop_end)
         self.onClose.append(self.pop_timer.stop)
+        self.caption = session.instantiateDialog(StationCaption)
+        self.onClose.append(self._caption_close)
         self.onClose.append(lambda: sync.get_srt_guide().want(None))
         self.timer, self._tc = _timer(self.update)
         self.onShown.append(self._start)
@@ -1753,6 +1802,7 @@ class LynxBar(Screen):
         """Now showing something else (or about to)."""
         self.entry, self.notice_text = entry, None
         self.guide_mode, self.guide_line, self.now_key = False, "", None
+        self.quiet_since = None
         self.txt_told = False             # a new tune: say LynxFax again if it has it
         if entry.get("pending"):
             self.notice_text = _("Tuning...")
@@ -1923,11 +1973,17 @@ class LynxBar(Screen):
         self.guide_line = guide.now_next(events, now) if events else ""
         if not self.guide_line:
             self.guide_mode = False
-        key = guide.now_key(events, now)
-        if key and self.now_key and key != self.now_key and guide.worth_a_pop(events, now):
-            self._pop()
-        if key:
-            self.now_key = key
+        if waiting:
+            return
+        pop, self.now_key, self.quiet_since = guide.follow(self.now_key, events, now,
+                                                           self.quiet_since)
+        if pop:
+            station = guide.on_air_station(events, now)
+            if station:
+                log("on air now: %s" % station)
+                self.caption.station(station)   # a caption, not the whole bar
+            else:
+                self._pop()
 
     def _epg_hide(self):
         self._epg_badge(False)
@@ -2155,6 +2211,11 @@ class LynxBar(Screen):
         self.visible, self.guide_mode, self.popped = True, True, True
         self.show()
         self.pop_timer.start(POP_MS, True)
+
+    def _caption_close(self):
+        self.caption.timer.stop()
+        self.caption.hide()
+        self.session.deleteDialog(self.caption)
 
     def _pop_end(self):
         if self.popped:

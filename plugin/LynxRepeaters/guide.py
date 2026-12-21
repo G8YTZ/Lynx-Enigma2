@@ -173,6 +173,42 @@ def now_next(events, now, localtime=time.localtime, n=30):
 POP_MIN_S = 300
 
 
+# Nothing on now, as a key: an empty guide (GB3JT sends programme 1's with
+# nothing scheduled) once it has held SETTLE_S, so the first programme to
+# appear in it, such as Lynx-Tx's "On air now" station (Justin, 21 Dec 2026:
+# "G8YTZ Justin" was there on OK but the bar never popped up), counts as a
+# change. Not at once after a tune, while the guide is still arriving.
+NOTHING_ON = ("", "")
+SETTLE_S = 15
+
+
+def follow(old, events, now, quiet_since):
+    """One look at the guide: (pop, key to keep, quiet_since). old is the
+    key kept from the last look (None just after a tune); quiet_since when
+    nothing has been on now since, or None."""
+    key = now_key(events, now)
+    if key is None:
+        if old is None:
+            if quiet_since is None:
+                return False, None, now
+            return False, (NOTHING_ON if now - quiet_since >= SETTLE_S else None), quiet_since
+        return False, NOTHING_ON, None
+    pop = bool(old) and key != old and worth_a_pop(events, now)
+    return pop, key, None
+
+
+def on_air_station(events, now):
+    """The station on the repeater now, as Lynx-Tx's "On air now" names it
+    in the guide ("G8YTZ Justin", its text "Live on GB3JT"), or "". Shown
+    as a caption of its own, not the whole bar (Justin, 21 Dec 2026)."""
+    for e in events:
+        if is_now(e, now):
+            if (e.get("short") or "").startswith("Live on") or (e.get("short") or "") == "Live":
+                return e["title"]
+            return ""
+    return ""
+
+
 def worth_a_pop(events, now):
     """A new programme pops the Lynx bar up only if it runs five minutes or
     more: Lynx-Tx's stills carousel names every still (30 to 60 s each),
