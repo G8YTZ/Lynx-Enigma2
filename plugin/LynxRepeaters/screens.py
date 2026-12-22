@@ -37,7 +37,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import dolby, guide, repeaters, sound, srt, streams, sync
+from . import dolby, guide, remote, repeaters, sound, srt, streams, sync
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -69,6 +69,10 @@ cfg.streams = ConfigYesNo(default=True)
 # Every BATC stream at the end of the list, members' and offline ones too
 # (Justin, 23 Oct 2026), not only repeaters that stream.
 cfg.all_streams = ConfigYesNo(default=False)
+# The remote receivers' hub, "host" or "host:port" (Justin, 22 Dec 2026). Not
+# in Lynx itself, by his rule for the hub's address: typed here, or taken from
+# a preset for one of its receivers.
+cfg.rx_hub = ConfigText(default="", fixed_size=False)
 cfg.player = ConfigSelection(default="auto", choices=[
     ("auto", _("Automatic (gstplayer, then exteplayer3)")),
     ("exteplayer3", _("exteplayer3 (ServiceApp)")),
@@ -181,6 +185,11 @@ def decoder_has_picture(signs):
 
 def lnb_osc():
     return {"23cm": 0, "9cm": cfg.osc_9cm.value, "3cm": cfg.osc_3cm.value}
+
+
+def rx_hub(presets):
+    """The remote receivers' hub: the one in Settings, else a preset's."""
+    return remote.parse_hub(cfg.rx_hub.value) or remote.hub_from_presets(presets)
 
 
 def home():
@@ -505,6 +514,7 @@ STREAM_PICTURE_BY_S = 12               # good starts had a picture by about 6 s
 RED = "#00d0021b"
 PANEL = "#00141414"
 GREY = 0x808080
+YELLOW = 0xffd200
 WHITE = 0xffffff
 
 # Every named widget has zPosition 1. Enigma2 creates a skin's plain
@@ -616,6 +626,7 @@ class RepeaterList(Screen):
         self.onShown.append(self._welcome)
         if cfg.streams.value and self.sync.stale():
             self.sync.refresh()
+        self.srt.follow_hub(rx_hub(self.presets))
         if cfg.streams.value and not self.srt.fresh():
             self.srt.refresh()
 
@@ -628,6 +639,8 @@ class RepeaterList(Screen):
 
     def refresh(self):
         here = home()
+        if cfg.streams.value and self.srt.follow_hub(rx_hub(self.presets)):
+            self.srt.refresh()             # another hub, in Settings or a new preset
         self.entries = repeaters.rows(self.data, here, lnb_osc(), cfg.show_off.value)
         rows = []
         # Your own presets first: they are what you put there to find.
@@ -683,10 +696,28 @@ class RepeaterList(Screen):
                 live = streams.is_live(x["stream"])
                 rows.append((e, e["call"], e["town"], "", _("Stream only"), "", WHITE if live else GREY,
                              _("LIVE") if live else ""))
+            rows += self._remote_rows(here)
         self["list"].setList(rows)
         loc = repeaters.clean_locator(cfg.locator.value)
         self["where"].setText(_("From %s") % loc if here else _("Set your locator in Settings (blue)"))
         self._selected()
+
+    def _remote_rows(self, here):
+        """The remote receivers, in a section of their own at the very end
+        (Justin, 22 Dec 2026): white and SRT when live, else grey."""
+        if not self.srt.hub:
+            return []
+        found = remote.entries(self.srt.receivers, self.srt.hub, here)
+        live = len([e for e in found if e["srt"]])
+        head = {"call": _("Remote receivers"), "town": "", "heading": True, "status": "on",
+                "km": None, "approx": False}
+        rows = [(head, "", head["call"], "",
+                 "" if self.srt.hub_ok is None else _("%d live") % live, "", YELLOW, "")]
+        for e in found:
+            km = "" if e["km"] is None else "%d km" % round(e["km"])
+            rows.append((e, e["call"], e["town"], km, "%g MHz" % e["mhz"] if e["mhz"] else "", e["locator"],
+                         WHITE if e["srt"] else GREY, live_mark(e)))
+        return rows
 
     def update_streams(self):
         """0, or MENU: ask BATC now which streams are live, rather than wait
@@ -711,18 +742,28 @@ class RepeaterList(Screen):
         self["status"].setText(self.batc_said)
         # Then the SRT streams, straight after (Justin, 15 Dec 2026): one
         # press of 0 brings the whole list up to date.
-        if self.srt.repeaters:
+        if self.srt.repeaters or self.srt.hub:
             self.checking_srt = True
             self["status"].setText(self.batc_said + _("; checking SRT..."))
             self.srt.refresh()
 
     def _srt_updated(self):
+        if self.srt.hub_ok and not cfg.rx_hub.value:
+            # Learned from a preset and it answered: keep it, so the section
+            # stays when the preset is deleted.
+            cfg.rx_hub.value = remote.hub_text(self.srt.hub)
+            cfg.rx_hub.save()
+            configfile.save()
         self.refresh()
+        if not (self.watching or self.hidden or self.tuner.busy):
+            self._adopt_playing()          # after a restart, a receiver is known only now
         if not getattr(self, "checking_srt", False):
             return
         self.checking_srt = False
         self["status"].setText((getattr(self, "batc_said", "") + "; " if getattr(self, "batc_said", "") else "")
-                               + _("SRT: %d live") % len(self.srt.live))
+                               + _("SRT: %d live") % len(self.srt.live)
+                               + (_("; remote receivers: %d live") % len([r for r in self.srt.receivers if r["live"]])
+                                  if self.srt.hub_ok else ""))
 
     def _stream_for(self, e):
         return streams.for_call(self.sync.streams, e["call"]) if cfg.streams.value else None
@@ -741,6 +782,34 @@ class RepeaterList(Screen):
             self["key_yellow"].setText("")
             self["call"].setText("")
             self["details"].setText(_("No repeaters to show."))
+            return
+        if e.get("heading"):
+            self["call"].setText(e["call"])
+            lines = [_("Receivers at members' sites, sending"), _("what they receive to a hub."), "",
+                     _("Hub: %s") % remote.hub_text(self.srt.hub)]
+            if self.srt.hub_ok is False:
+                lines += ["", _("The hub gave no list: it cannot be"), _("reached, or it needs updating.")]
+            elif self.srt.hub_ok is None:
+                lines += ["", _("Not checked yet.")]
+            self["details"].setText("\n".join(lines))
+            self["live"].setText("")
+            self["key_yellow"].setText("")
+            return
+        if e.get("remote_rx"):
+            self["call"].setText(e["call"])
+            lines = [e["town"]] if e["town"] else []
+            if e["km"] is not None:
+                lines.append(_("%d km from you") % round(e["km"]))
+            if e["locator"]:
+                lines.append(_("Locator: %s") % e["locator"])
+            lines += ["", _("A remote receiver: what it receives"), _("off air, over the internet."), ""]
+            if e["mhz"]:
+                lines.append(_("Tuned to %g MHz") % e["mhz"])
+            if e["srt"] and e["receiving"]:
+                lines.append(_("Receiving %s") % e["receiving"])
+            self["details"].setText("\n".join(lines))
+            self["live"].setText(_("Live now: OK or yellow to watch") if e["srt"] else _("No signal now: OK checks again"))
+            self["key_yellow"].setText(_("Watch SRT") if e["srt"] and not self.tuner.busy else "")
             return
         if e.get("stream_only") and e.get("preset") and not e["stream"].get("key"):
             s = e["stream"]
@@ -834,8 +903,14 @@ class RepeaterList(Screen):
 
     def watch(self, hunt=False, entry=None):
         e = entry or self._current()
-        if not e or self.tuner.busy:
+        if not e or e.get("heading") or self.tuner.busy:
             return
+        if e.get("remote_rx") and not e.get("srt"):
+            if not cfg.streams.value:
+                return
+            self.checking_srt, self.batc_said = True, ""
+            self["status"].setText(_("%s has no signal now: checking again...") % e["call"])
+            return self.srt.refresh()
         if e.get("stream_only"):
             return self.watch_stream()
         rec = getattr(self.session.nav, "RecordTimer", None)
@@ -905,7 +980,13 @@ class RepeaterList(Screen):
         if self.tuner.busy:
             self.tuner.cancel()
         self.stream_timer.stop()
-        i = (self["list"].getIndex() + by) % len(rows)
+        i = self["list"].getIndex()
+        for _n in range(len(rows)):        # past the heading and receivers with no signal
+            i = (i + by) % len(rows)
+            if remote.playable(rows[i][0]):
+                break
+        else:
+            return
         self["list"].setIndex(i)
         e = rows[i][0]
         if self.bar:
@@ -1051,6 +1132,9 @@ class RepeaterList(Screen):
         w = self.watching
         if not w or self.tuner.busy or not w.get("via_stream"):
             return                                   # already on air, or tuning
+        if w.get("remote_rx"):
+            self._say(_("%s is a remote receiver: nothing to tune on air") % w["call"])
+            return
         if not w.get("output"):
             self._say(_("%s is on the BATC streamer only: nothing to tune on air") % w["call"])
             return
@@ -1155,6 +1239,8 @@ class RepeaterList(Screen):
             choices.append((_("Watch %s") % e["call"], self.watch))
             choices.append((_("Change preset %s") % e["call"], lambda: self.manual(e)))
             choices.append((_("Delete preset %s") % e["call"], lambda: self.delete_preset(e)))
+        elif e and e.get("heading"):
+            pass
         elif e and e.get("stream_only"):
             if e.get("srt"):
                 choices.append((_("Watch %s over SRT") % e["call"], self.watch_stream))
@@ -1369,6 +1455,8 @@ def chat_room(entry, listed=()):
     stream: the row's own stream, or else the one named after its callsign
     in BATC's list even when it is not streaming now. None if neither."""
     entry = entry or {}
+    if entry.get("remote_rx"):
+        return None                        # a receiver is not its owner's BATC stream
     s = entry.get("stream")
     if not isinstance(s, dict) and not entry.get("manual"):
         s = streams.chat_for(listed or [], entry.get("call"))
@@ -2223,6 +2311,7 @@ class LynxSettings(ConfigListScreen, Screen):
             getConfigListEntry(_("Open Lynx at start-up"), cfg.autostart),
             getConfigListEntry(_("BATC live streams (checked hourly)"), cfg.streams),
             getConfigListEntry(_("Every BATC stream in the list, not only repeaters"), cfg.all_streams),
+            getConfigListEntry(_("Remote receivers' hub (address:port)"), cfg.rx_hub),
             getConfigListEntry(_("Player for streams"), cfg.player),
             getConfigListEntry(_("Lynx updates at start-up"), cfg.update_check),
             getConfigListEntry(_("PPM audio meter on the Lynx bar (RF only)"), cfg.ppm),
@@ -2270,6 +2359,12 @@ class LynxSettings(ConfigListScreen, Screen):
                               MessageBox.TYPE_ERROR)
             return
         cfg.locator.value = loc
+        hub = cfg.rx_hub.value.strip()
+        if hub and not remote.parse_hub(hub):
+            self.session.open(MessageBox, _("%s is not a hub's address. Use its name and port, such as hub.example.org:9900, "
+                                            "or leave it empty.") % hub, MessageBox.TYPE_ERROR)
+            return
+        cfg.rx_hub.value = hub
         player_changed = cfg.player.isChanged()
         dolby_changed = cfg.dolby.isChanged()
         if cfg.supply.isChanged():
