@@ -236,6 +236,45 @@ def read(sp, seconds, feed, enough=None):
         lib.srt_close(s)
 
 
+def messages(sp, seconds, enough):
+    """The messages a hub sends on a connection whose whole stream ID is
+    sp[2] (not a stream to read), as a list of bytes: until enough(list) or
+    the time is up. Empty if it refused, or there is no libsrt. Blocks: call
+    it from a thread."""
+    lib = _libsrt()
+    if lib is None:
+        return []
+    host, port, sid = sp[0], sp[1], sp[2].encode("ascii")
+    try:
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+    except (socket.error, IndexError):
+        return []
+    sa = _SockAddrIn(socket.AF_INET, socket.htons(port), struct.unpack("=I", socket.inet_aton(addr))[0])
+    s = lib.srt_create_socket()
+    if s < 0:
+        return []
+    out = []
+    try:
+        ms = ctypes.c_int(int(seconds * 1000))
+        lib.srt_setsockflag(s, SRTO_STREAMID, ctypes.c_char_p(sid), len(sid))
+        lib.srt_setsockflag(s, SRTO_CONNTIMEO, ctypes.byref(ms), ctypes.sizeof(ms))
+        lib.srt_setsockflag(s, SRTO_RCVTIMEO, ctypes.byref(ms), ctypes.sizeof(ms))
+        if lib.srt_connect(s, ctypes.byref(sa), ctypes.sizeof(sa)) < 0:
+            return []
+        buf = ctypes.create_string_buffer(1500)
+        end = time.time() + seconds
+        while time.time() < end:
+            n = lib.srt_recvmsg(s, buf, 1500)
+            if n <= 0:
+                break
+            out.append(buf.raw[:n])
+            if enough(out):
+                break
+        return out
+    finally:
+        lib.srt_close(s)
+
+
 def live_streams(repeaters, probe_fn=probe):
     """callsign -> stream, for every repeater whose SRT stream is live now.
     With several programmes, each one's own stream that is live, in order,

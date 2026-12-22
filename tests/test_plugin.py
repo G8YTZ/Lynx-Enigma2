@@ -1,4 +1,5 @@
 """Run with: python3 -m pytest tests (or python3 tests/test_plugin.py)."""
+import json
 import os
 import sys
 import time
@@ -1181,6 +1182,77 @@ def _edid(sads):
     cea[4:4 + len(blocks)] = blocks
     cea[2] = 4 + len(blocks)
     return bytes(base + cea)
+
+
+def _hub_messages(*rx):
+    return [json.dumps(d).encode("utf-8") for d in ({"v": 1, "n": len(rx)},) + rx]
+
+
+def test_remote_hub_address():
+    """The hub is typed in Settings, or learned from a receiver's preset."""
+    from LynxRepeaters import remote
+    assert remote.parse_hub(" hub.example.org ") == ("hub.example.org", 9900)
+    assert remote.parse_hub("srt://hub.example.org:9000/") == ("hub.example.org", 9000)
+    for bad in ("", None, "hub example", "hub:99999", "hub:0", "rtmp://hub", "hub;reboot"):
+        assert remote.parse_hub(bad) is None
+    presets = [{"name": "A", "freq_mhz": 1249.0}, {"name": "OO", "url": "srt://a.example:8890?streamid=read:gb3oo"},
+               {"name": "RX", "url": "srt://hub.example.org:9900?streamid=read:rx-g4xyz"}]
+    assert remote.hub_from_presets(presets) == ("hub.example.org", 9900)
+    assert remote.hub_from_presets(presets[:2]) is None
+
+
+def test_remote_list_checked():
+    from LynxRepeaters import remote
+    town = "Crystal%20Palace%0A"
+    good = _hub_messages({"name": "rx-g4xyz-2", "town": town, "locator": "JO01AK", "live": True, "rx": "438.013 G4XYZ"},
+                         {"name": "rx-m0abc", "town": "", "locator": "nonsense", "live": False, "rx": "437 search"},
+                         {"name": "rx&bad", "live": True})
+    got = remote.parse(good)
+    assert [r["name"] for r in got] == ["rx-g4xyz-2", "rx-m0abc"]           # a name that is not one: left out
+    assert got[0] == {"name": "rx-g4xyz-2", "town": "Crystal Palace", "locator": "JO01AK", "live": True,
+                      "mhz": 438.013, "receiving": "G4XYZ"}
+    assert got[1]["locator"] == "" and got[1]["receiving"] == "" and not got[1]["live"]
+    assert remote.parse(good[:-1]) is None                                  # cut short: not a list
+    assert remote.parse([b"not json"]) is None and remote.parse([b'{"v":2,"n":0}']) is None
+    assert remote.parse(_hub_messages()) == []
+    # One lost, then all of it again: made whole from both, the last word counting.
+    again = _hub_messages(dict(json.loads(good[1].decode("utf-8")), live=False))[1:]
+    late = remote.parse(good[2:] + good[:1] + again)
+    assert [r["name"] for r in late] == ["rx-m0abc", "rx-g4xyz-2"] and not late[1]["live"]
+    es = remote.entries(got, ("hub.example.org", 9900), repeaters.locator_to_latlon("JO01AJ"))
+    assert [e["call"] for e in es] == ["G4XYZ-2", "M0ABC"] and es[0]["km"] < 10 and es[1]["km"] is None
+    assert es[0]["srt"]["url"] == "srt://hub.example.org:9900?streamid=read:rx-g4xyz-2"
+    assert es[1]["srt"] is None
+    assert remote.playable(es[0]) and not remote.playable(es[1]) and not remote.playable({"heading": True})
+    # The box carries on with one after a restart: recognised by its address.
+    ref = "5002:0:1:0:0:0:0:0:0:0:srt%3a//hub.example.org%3a9900?streamid=read%3arx-g4xyz-2:G4XYZ-2"
+    found = tuning.match_playing([{"call": "X", "heading": True}] + es, ref)
+    assert found["call"] == "G4XYZ-2" and found["via_srt"] and found["srt_stream"]["key"] == "rx-g4xyz-2"
+    assert tuning.match_playing(es, ref.replace("xyz-2:", "xyz-22:")) is None
+
+
+def test_remote_receivers_scanned():
+    """Checked with the SRT streams; one missed answer keeps the list, a
+    second shows none live; a new hub drops the old one's."""
+    from LynxRepeaters import sync
+    w = sync.SrtWatch([])
+    hub = ("hub.example.org", 9900)
+    assert w.follow_hub(hub) and not w.follow_hub(hub)
+    rx = [{"name": "rx-g4xyz", "town": "", "locator": "", "live": True, "mhz": None, "receiving": ""}]
+
+    def check(answer):
+        w._result, w._hub_result = {}, answer
+        w._check()
+        return [r["live"] for r in w.receivers], w.hub_ok
+    assert check((hub, rx)) == ([True], True)
+    assert check((hub, None)) == ([True], True)
+    assert check((hub, None)) == ([False], False)
+    assert check((hub, rx)) == ([True], True)
+    assert w.follow_hub(("other.example.org", 9900)) and w.receivers == []
+    assert check((hub, rx)) == ([], None)                   # a late answer from the old hub
+    assert w.follow_hub(None)
+    assert check(None) == ([], None)
+    sync.SrtWatch.instance = None
 
 
 def test_dolby_choice():

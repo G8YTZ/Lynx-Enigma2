@@ -577,6 +577,9 @@ def match_playing(entries, ref, name=""):
     # box, 22:10: watching a BATC stream with such a preset in the list).
     plain = ref.replace("%3a", ":").replace("%3A", ":")
     for e in entries:
+        s = e.get("srt") if e.get("remote_rx") else None
+        if s and s["url"] + ":" in plain:
+            return dict(e, locked_sr_ks=None, via_stream=True, via_srt=True, srt_stream=s)
         s = e.get("stream")
         if s and not s.get("key") and s.get("url") and s["url"] + ":" in plain:
             return dict(e, locked_sr_ks=None, via_stream=True, via_srt=bool(s.get("srt")),

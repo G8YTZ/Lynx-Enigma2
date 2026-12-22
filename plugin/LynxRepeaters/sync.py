@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 
-from . import eit, guide, sound, srt, streams
+from . import eit, guide, remote, sound, srt, streams
 from .tuning import _timer
 
 FIRST_DELAY_MS = 60 * 1000
@@ -406,6 +406,11 @@ class SrtWatch(object):
         self.live = {}                 # callsign -> stream
         self.misses = {}               # callsign -> checks in a row it was not found
         self.checked = 0
+        self.hub = None                # the remote receivers' hub, (host, port), or None
+        self.receivers = []            # its receivers, as remote.parse() gives them
+        self.hub_misses = 0            # checks in a row it gave no list
+        self.hub_ok = None             # did the last check get its list? None: not asked yet
+        self._hub_result = None
         self.listeners = []
         self._result = None
         self._worker = None
@@ -415,6 +420,15 @@ class SrtWatch(object):
     def start(self, delay_ms=30 * 1000):
         if self.repeaters:
             self.timer.start(delay_ms, True)
+
+    def follow_hub(self, hub):
+        """The remote receivers' hub to ask from now on, or None. True if it
+        changed (what the last one said is dropped)."""
+        if hub == self.hub:
+            return False
+        self.hub, self.receivers, self.hub_misses, self.hub_ok = hub, [], 0, None
+        self.checked = 0
+        return True
 
     def due(self):
         self.refresh()
@@ -436,11 +450,21 @@ class SrtWatch(object):
         if not srt._ext_srt and not srt.exteplayer3_has_srt():
             log("SRT: this box's exteplayer3 cannot open SRT (Protocol not found); "
                 "SRT streams use gstplayer")
+        # The remote receivers: their hub says which are live, with no video.
+        hub = self.hub
+        self._hub_result = None
+        if hub:
+            try:
+                self._hub_result = (hub, remote.fetch(hub))
+            except Exception as e:
+                log("remote receivers: %s" % e)
+                self._hub_result = (hub, None)
         try:
-            self._result = srt.live_streams(self.repeaters)
+            live = srt.live_streams(self.repeaters)
         except Exception as e:
             log("SRT check: %s" % e)
-            self._result = {}
+            live = {}
+        self._result = live            # last: _check takes both once this is set
 
     def _check(self):                  # Enigma2's thread
         if self._result is None:
@@ -461,6 +485,7 @@ class SrtWatch(object):
         for call in found:
             self.misses.pop(call, None)
         self.live = live
+        again = self._hub_check() or again
         if again:
             self.timer.start(30 * 1000, True)
         if sorted(self.live) != was:
@@ -474,3 +499,26 @@ class SrtWatch(object):
                 fn()
             except Exception as e:
                 log("SRT listener: %s" % e)
+
+    def _hub_check(self):
+        """Take the hub's answer. One miss keeps the last list, as for a
+        stream; from the second, its receivers stay listed but none is live.
+        True to ask again in half a minute."""
+        answer, self._hub_result = self._hub_result, None
+        if not answer or answer[0] != self.hub:
+            return bool(self.hub)          # a new hub set during the check: ask it next
+        found = answer[1]
+        if found is None:
+            self.hub_misses += 1
+            if self.hub_misses == 1:
+                log("remote receivers: the hub gave no list")
+                return True
+            self.hub_ok = False
+            self.receivers = [dict(r, live=False) for r in self.receivers]
+            return False
+        was = [(r["name"], r["live"]) for r in self.receivers]
+        self.receivers, self.hub_misses, self.hub_ok = found, 0, True
+        if [(r["name"], r["live"]) for r in found] != was:
+            log("remote receivers: %s" % (", ".join(
+                "%s%s" % (r["name"], " (live)" if r["live"] else "") for r in found) or "none"))
+        return False
