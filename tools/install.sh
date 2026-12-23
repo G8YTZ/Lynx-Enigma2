@@ -105,6 +105,7 @@ cp -R "$SRC/qr" "$DEST/"
 rm -rf "$DEST/fonts"
 cp -R "$SRC/fonts" "$DEST/"
 cp "$TOP/data/repeaters.json" "$DEST/"
+cp "$TOP/README.md" "$DEST/"                      # the user guide: Portal on the remote
 if [ -n "$SHA" ]; then
     echo "$SHA" > "$DEST/version.txt"
 else

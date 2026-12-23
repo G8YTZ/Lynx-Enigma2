@@ -7,7 +7,7 @@ Part of the Lynx family, with the [Lynx DATV Receiver](https://github.com/G8YTZ/
 **Status: Working, in testing.** Proven on a Zgemma H11S with OpenATV 8.0.1: 23 cm DVB-S2 straight into the box's satellite tuner from 1000 kS/s up, 4K HEVC on air, BATC streams, channel hopping between the two.
 
 **Tested on:**
-- **Zgemma H11S,** OpenATV 8.0.1: Everything, on air and streams (several boxes, October 2026).
+- **Zgemma H11S,** OpenATV 8.0.1: Everything, on air, streams and recording (several boxes, October to December 2026).
 
 **Reported working by the community:**
 - **Zgemma H9S SE:** "Works just like the H11S" (October 2026).
@@ -24,7 +24,12 @@ A satellite receiver's tuner covers 950 to 2150 MHz, so 23 cm repeaters go strai
 - **Every UK repeater, ready to tune:** From the RSGB ETCC list (frequencies, locations, status) and the BATC wiki (symbol rates), sorted by distance from you.
 - **Pick and watch:** Choose a repeater and the box finds its programme by itself; no channel numbers, and it still works if a repeater changes its service name or IDs.
 - **BATC streams:** Repeaters streaming on the BATC streamer are marked LIVE and play over the internet, so you can see a repeater beyond radio range, or check it is on before pointing an antenna.
-- **Lynx on screen:** The broadcast name, callsign, town, distance, frequency, symbol rate, picture size and LNB supply, with the real modulation and FEC, signal level, MER and margin read from the demodulator, and a **magic eye** for pointing antennas.
+- **Streams exactly as transmitted:** Some repeaters also stream over SRT, with every programme, the guide and the sound as sent on air.
+- **Guide and teletext:** The programme guide and **LynxFax** teletext, on air or over SRT, from repeaters that send them.
+- **Recording to a USB stick:** Press RECORD; play it back in Lynx or on a computer.
+- **BATC chat** on the picture, to read.
+- **Remote receivers:** What receivers at members' sites are picking up off air, over the internet.
+- **Lynx on screen:** The broadcast name, callsign, town, distance, frequency, symbol rate, picture and sound formats and LNB supply, with the real modulation and FEC, signal level, MER and margin read from the demodulator, and a **magic eye** for pointing antennas.
 - **Other bands** (3.4 and 10 GHz) through a suitable LNB, each with its own local oscillator.
 
 LNB power is on by default, to feed the small inline preamplifiers that run from it, and can be switched off in Settings.
@@ -134,14 +139,16 @@ The first time, Lynx opens its settings by itself; after that they are on **blue
 | **3 cm LNB oscillator** | For 10 GHz repeaters. A standard 9750 MHz LNB puts them below the tuner, so they need a 9 GHz one. | 9000 with a 9 GHz LNB. |
 | **Show repeaters listed as off air** | Includes repeaters the RSGB list marks as off air. | **No**, unless you are checking one. |
 | **Open Lynx at start-up** | The box goes straight to Lynx whenever it starts, instead of the TV screen. | **Yes** on a box kept for ATV. |
-| **BATC live streams** | Checks the BATC streamer every hour: LIVE markers, stream-only repeaters, and the BATC Live channel list. | **Yes**. |
+| **BATC live streams** | Checks the BATC streamer every hour: LIVE markers, stream-only repeaters, and the BATC Live channel list. **No** also takes the SRT streams and the remote receivers out of the list. | **Yes**. |
 | **Every BATC stream in the list** | Adds every stream on the BATC streamer at the end of the list, members' and event streams too, offline ones greyed. | Your choice; **No** keeps the list to repeaters. |
 | **Remote receivers' hub** | The Lynx-Edge hub whose remote receivers go in a section of their own at the end of the list, as address:port. | The one you were given, such as hub.example.org:9900; empty for none. A preset for one of the hub's receivers fills it in by itself. |
 | **Player for streams** | Which player plays BATC streams. | **Automatic** (gstplayer, then exteplayer3 on yellow). |
 | **Lynx updates at start-up** | At each start, looks for a newer Lynx. | **Ask before installing**, or **Install by itself** on a box nobody watches. |
-| **PPM audio meter on the Lynx bar (RF only)** | A BBC-style stereo peak programme meter at the left of the Lynx bar while watching on air: red needle left, green right; PPM 4 is -18 dBFS. It disappears on BATC streams, whose sound Lynx cannot reach. | **Yes**, unless you want the bar's text further left. |
+| **PPM audio meter on the Lynx bar (RF only)** | A BBC-style stereo peak programme meter at the left of the Lynx bar while watching on air: red needle left, green right; PPM 4 is -18 dBFS. It disappears on streams, whose sound Lynx cannot reach. On air it also tells Lynx how many channels the sound has, for the badge on the bar. | **Yes**, unless you want the bar's text further left. |
 | **BATC chat on the picture** | New messages from the BATC chat of the repeater or stream you are watching, shown as bubbles at the top right of the picture for about 10 s each (read only: nothing is sent, so no login). Not while the Lynx list is open. | **Yes**. |
 | **Dolby (AC3) sound** | Repeaters sending 5.1 sound use Dolby (AC3). **Stereo** has the box decode it to two channels: it works on every TV and monitor, and Lynx sets it once when first installed. **Passed on** sends it as it is, for an AV receiver to decode into true 5.1; a TV or monitor that cannot decode Dolby is then silent. **Automatic** (only on boxes that let Lynx read what the screen accepts over HDMI; not the Zgemma H11S) chooses for you. This is the box's own audio setting (Setup, Audio, AC3 downmix), so the two always agree. | **Stereo**, unless the box feeds an AV receiver. |
+
+**Yellow** in the settings is not a setting: it formats a USB stick for recording (see [Recording to a USB stick](#recording-to-a-usb-stick)).
 
 **Entering your locator:**
 1. With **Your locator** highlighted, press **TEXT** for the on-screen keyboard (easiest), or type straight in with the number keys as on an old phone: press a key repeatedly to step through its letters (**5** for J, **6** three times for O).
@@ -168,7 +175,7 @@ Your settings stay as they are: they live in the box's own settings file, not wi
 
 **From the remote instead:** **Menu, Setup, Software Management, Software update** does what the first line does. Lynx is not part of the feed, so a software update leaves it alone; if Lynx ever goes missing after one, run the second line again.
 
-**By itself:** Each time the box starts, Lynx checks GitHub for a newer version and asks whether to install it (Settings, **Lynx updates at start-up**: ask, install by itself, or do not check). **MENU, Check for a newer Lynx now** does the same at any time. This works on installs made with the line above; a copy put on from a PC with `deploy.sh` is left alone.
+**By itself:** A couple of minutes after the box starts, Lynx checks GitHub for a newer version and asks whether to install it: **Yes** stops the picture for about a minute, and the question goes away after a minute if nobody answers (Settings, **Lynx updates at start-up**: ask, install by itself, or do not check). **MENU, Check for a newer Lynx now** does the same at any time. This works on installs made with the line above; a copy put on from a PC with `deploy.sh` is left alone.
 
 **Removing Lynx,** on the box:
 ```
@@ -177,66 +184,140 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 
 ## 4. Using Lynx
 
-**The list:**
-- **OK or green:** Watch the highlighted repeater on air. Lynx scans its one transponder and plays the programme it finds.
-- **Yellow:** Watch it over the internet instead. Where the repeater has a live **SRT** stream (marked **SRT** in the list; GB3JT and GB3OO, from their Lynx-Edge), yellow plays that: the picture exactly as transmitted, in H.265. **Left/right** on the Lynx bar steps to the repeater's second programme (the stills carousel), as on air, and **OK** and **EPG** show the repeater's guide, which Lynx reads from the stream itself (the full guide takes up to half a minute to arrive). Otherwise it plays the BATC stream (repeaters marked **LIVE**). **MENU** offers the BATC stream as well when both are live, for its chat page.
+### The remote at a glance
+
+| Key | In the list | While watching (the Lynx bar) |
+|---|---|---|
+| **OK** | Watch on air | The bar, then now and next (when there is a guide), then hidden |
+| **Green** | Watch on air | This repeater on air, from its stream |
+| **Yellow** | Watch the stream: SRT if live, else BATC | This repeater's stream; on a stream, the other player |
+| **Red** | Stop a tune, or back to the picture | LynxFax teletext |
+| **TEXT** | | LynxFax teletext |
+| **Blue** | Settings | |
+| **Up, down** | Move through the list | Next or previous repeater (**CH+** and **CH-** too) |
+| **Left, right** | | The repeater's other programmes |
+| **EPG** | Programme guide | Programme guide |
+| **RECORD, STOP** | Start and end a recording of what is playing | The same |
+| **FILE LIST** or **PLAY** | Your recordings | The same |
+| **MENU** | Every choice in one place | (press **EXIT** for the list first) |
+| **Portal** | This guide, on the screen | The same |
+| **0** | Check which streams are live, now | |
+| **TV** | Back to the picture | |
+| **EXIT** | Stop a tune, or back to the picture | The list |
+
+**This guide on the box:** **Portal** (or **MENU, User guide**) opens it over the picture. **Up** and **down** choose a section, **left** and **right** turn its pages, and **Portal** or **EXIT** closes it; **TV** goes straight to the picture. It is the guide to the Lynx you have installed, and needs no internet. The pictures are only in the one on GitHub: scan the QR code beside it with a phone.
+
+### The list
+
+- **OK or green:** Watch the highlighted repeater on air. Lynx scans its one transponder and plays the programme it finds. It tries both DVB-S2 and DVB-S, so a repeater that has changed from one to the other still plays.
+- **Yellow:** Watch it over the internet instead. A repeater marked **SRT** plays from its live SRT stream, exactly as transmitted (see [Watching over SRT](#watching-over-srt)); one marked **LIVE** plays from the BATC streamer. When both are live, yellow takes SRT, and **MENU** offers the BATC stream as well.
 - **Blue:** Settings (see [Lynx's settings](#lynxs-settings)).
-- **0:** Update the LIVE markers now: asks BATC which streams are live, instead of waiting for the hourly check.
+- **0:** Check now which streams are live, instead of waiting for the next check: BATC first, then the SRT streams and the remote receivers. The line at the bottom says how many it found.
 - **MENU:** Every choice in one place, including watching on air while trying every symbol rate (for a listed rate that is wrong), updating the stream status, and **Leave Lynx**.
-- **BATC chat: hide or report:** **MENU, BATC chat: hide or report** lists the last messages heard. **OK** on one hides everything from that sender on this box, here as well as on the picture; the sender stays as one line, and OK on it shows them again. The list is kept through updates. Report a message before hiding its sender, as BATC's form asks what was said. To report a message to BATC, scan the QR code with a phone, or go to batc.org.uk/incident-report-form, and choose **Streamer chat**. Posting in BATC chat is for BATC members only, under BATC's [Online Safety Act policies](https://batc.org.uk/club-info/uk-on-line-safety-act/); Lynx only reads it.
+- **RECORD, STOP and FILE LIST:** Record what is playing to a USB stick, and play it back: see [Recording to a USB stick](#recording-to-a-usb-stick).
+- **TV:** Back to the picture. Unlike EXIT, it never stops a tune in progress.
 - **Tuning by hand:** **MENU, Tune by hand**: type the frequency in MHz (1249, say) with the number keys and choose the symbol rate (1, 1.5, 2, 3 or 4 MS/s, or **Not sure: try them all**). **OK** or **green** watches it. To keep it, give it a name and press **yellow**: it goes at the top of the list as a preset, and **MENU** on a preset changes or deletes it. Presets are kept on the box and survive Lynx updates.
 - **EXIT or red** (**Stop** or **Close menu**): Stops a tune in progress, or takes you back to the picture. Left alone for 10 seconds while something is playing, the list goes back to the picture by itself.
 - **Stream only:** Repeaters on the BATC streamer but not on the UK list (DB0OZ Bremen, say) are at the end; OK or yellow watches them.
 - **SRT stream:** A repeater hidden from the list (off air, say) whose SRT stream is live is at the end too, marked **SRT stream**; OK or yellow watches it. Lynx checks the SRT streams when the list opens and every 30 minutes; **MENU, Check the SRT streams now** does it at once.
-- **Remote receivers:** Receivers at members' sites that send what they pick up off air to a Lynx-Edge hub, in a section of their own at the very end, nearest first: callsign, town, distance, the frequency each is tuned to and its locator. **SRT** and white means live: OK or yellow watches it. Grey means no signal just now: OK checks again. They are checked with the SRT streams (when the list opens, every 30 minutes, and with **0**), by asking the hub, so checking pulls no pictures. New receivers appear by themselves. The section shows once the hub's address is set in [Settings](#lynxs-settings), and needs a hub recent enough to give its list.
+- **Remote receivers:** Receivers at members' sites that send what they pick up off air to a Lynx-Edge hub, in a section of their own at the very end, nearest first: callsign, town, distance, the frequency each is tuned to and its locator. **SRT** and white means live: OK or yellow watches it, and **CH+** and **CH-** step through the live ones. Grey means no signal just now: OK checks again. There is nothing to tune on air, so green does nothing on the bar, and no BATC chat goes with them. They are checked with the SRT streams (when the list opens, every 30 minutes, and with **0**), by asking the hub, so checking pulls no pictures. New receivers appear by themselves. The section shows once the hub's address is set in [Settings](#lynxs-settings), and needs a hub recent enough to give its list.
 - **A member's stream:** **MENU, Add a stream**: type the end of its address on the BATC streamer (for batc.org.uk/live/g4fre, that is g4fre). It goes at the top of the list as a preset, marked LIVE while it is streaming; OK watches it.
 - **Any other stream:** **MENU, Add a stream** also takes a whole address starting `rtmp://`, `rtmps://` or `srt://`, such as `srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo`. It goes at the top of the list as a preset; OK watches it. An SRT stream from a Lynx-Edge hub brings its programme guide and LynxFax with it.
 
-**The Lynx bar,** while watching:
-- **The PPM:** At the left end of the bar, a BBC-style stereo peak programme meter, as on Lynx Rx: red needle for the left channel, green for the right, PPM 4 at -18 dBFS. On air only: it disappears on BATC streams.
+### The Lynx bar
+
+![The Lynx bar, recording GB3OO's SRT stream: LynxFax, video, sound and EPG badges](docs/images/lynx-bar-recording.jpg)
+
+- **The PPM:** At the left end of the bar, a BBC-style stereo peak programme meter, as on Lynx Rx: red needle for the left channel, green for the right, PPM 4 at -18 dBFS. On air only: it disappears on streams.
 - **The magic eye:** Its dark wedge narrows as the signal gets stronger and the margin grows, and closes on a strong, clean signal. Wide open means you are near the edge; dark means no lock.
 - **Margin:** Beside the MER, how many dB the signal is above what its modulation and FEC need to decode. Around +3 is a working signal, +10 or more plenty in hand, below +1 at the edge of breaking up.
 - **Level:** In dBm on the line below. Uncalibrated, so good for comparing antenna positions; below about -77 dBm the tuner cannot tell any lower, and the margin is the better guide.
 - **CH+ and CH-** (or up and down): The next or previous repeater in the list, by the same route (on air or stream). Keep pressing to scroll; each press moves straight on.
-- **OK:** Hides or shows the bar.
-- **The EPG badge:** A small red **EPG** beside the signal figure when the programme you are watching has a guide, on air or over SRT: press EPG.
-- **EPG:** The programme guide for the repeater you are watching, when it sends one (GB3OO does: now, next and the week ahead). Up and down move through it, with the details of each programme at the right; EPG again, TV or EXIT closes it. Also from the list and from **MENU, Programme guide**. Just after a repeater starts sending a guide, only now and next may show: the rest arrives within the hour, or at once if you tune the repeater again. Over SRT the guide comes from the stream itself (see [Watching over SRT](#watching-over-srt)). BATC streams carry no guide.
-- **TV:** Back to the programme, from the guide, LynxFax or the list. **EXIT** goes back one step; **TV** goes straight to the picture.
-- **Green and yellow:** The same repeater the other way, without going back to the list: **green** watches it on air, **yellow** its BATC stream (when it is streaming). Yellow again on the stream swaps between gstplayer and exteplayer3.
+- **OK:** Steps through the bar, then **now and next** in place of its second line, then hidden. Without a guide, it just hides and shows the bar. A hidden bar comes up by itself for 8 seconds when a new programme of five minutes or more starts.
+- **Left and right:** The repeater's other programmes, when it sends more than one; the bar shows "programme 1/2".
+- **The badges:** What the repeater is sending, on the top line:
+  - **LynxFax** (red): It sends teletext: press red or TEXT. A hidden bar also comes up once to tell you.
+  - **Video** (blue-grey): The format and picture size, such as **HEVC 4K**, **HEVC HD** or **AVC 720p**.
+  - **Sound** (grey): The format and channels, such as **AAC 2.0** or **AC3 5.1**. A BATC stream shows no channels, and on air they need the PPM switched on in Settings.
+  - **EPG** (purple): It sends a programme guide: press EPG.
+  - **REC:** What is being recorded and for how long, at the right of the second line.
+- **EPG:** The programme guide for the repeater you are watching, when it sends one (GB3OO does: now, next and the week ahead). Up and down move through it, with the details of each programme at the right. The one on now shows how long it has left, or when it ends if that is more than an hour away. EPG again, TV or EXIT closes it. Also from the list and from **MENU, Programme guide**. Just after a repeater starts sending a guide, only now and next may show: the rest arrives within the hour, or at once if you tune the repeater again. Over SRT the guide comes from the stream itself (see [Watching over SRT](#watching-over-srt)). BATC streams carry no guide.
+- **TV:** Back to the programme from the guide, LynxFax, the list or a recording. **EXIT** goes back one step; **TV** goes straight to the picture.
+- **Green and yellow:** The same repeater the other way, without going back to the list: **green** watches it on air, **yellow** its stream (SRT when it is live, otherwise BATC). Yellow again on the stream swaps between gstplayer and exteplayer3.
 - **EXIT:** Back to the list.
+
+### LynxFax: teletext
+
+A repeater can send teletext beside its pictures, as Ceefax and Oracle did. Lynx-Tx calls it **LynxFax**, and GB3OO and GB3JT have both sent it since December 2026: a logbook of recent contacts, how to watch, and pages from the repeater's website. Lynx has its own viewer, the same on air and over SRT.
+
+Press **red** or **TEXT** while watching. It opens on the page the repeater has chosen, usually 100, the index.
+
+- **Number keys:** Type a page, such as 200. The first pages take a few seconds to arrive.
+- **Colour keys:** The links named in the same colours along the bottom of the page.
+- **OK:** The index.
+- **Up and down:** The next or previous page.
+- **Left and right:** The parts of a page that has several.
+- **TEXT, TV or EXIT:** Back to the picture.
+
+Over SRT, Lynx fetches the stream a second time while LynxFax is open. BATC streams carry no teletext.
+
+### BATC chat
+
+New messages from the BATC chat of the repeater you are watching, on air or on a stream, appear as bubbles at the top right of the picture for about 10 seconds each. Lynx only reads the chat: posting is for BATC members, on BATC's website, under its [Online Safety Act policies](https://batc.org.uk/club-info/uk-on-line-safety-act/). To switch it off, set **BATC chat on the picture** to **No** in [Settings](#lynxs-settings).
+
+**To hide someone or report a message:** **MENU, BATC chat: hide or report** lists the last messages heard.
+- **Hide:** **OK** on a message hides everything from that sender on this box, here as well as on the picture. The sender stays in the list as one line; OK on it shows them again. Lynx updates keep your choices.
+- **Report:** Scan the QR code with a phone, or go to batc.org.uk/incident-report-form, and choose **Streamer chat**. Report a message before hiding its sender, as BATC's form asks what was said.
 
 ### Watching over SRT
 
-Some repeaters send their transmission over the internet too, through a [Lynx-Edge](https://github.com/G8YTZ/Lynx-Edge) Public viewing hub: GB3OO, and GB3JT (the development transmitter), at `watch.lynx-datv.uk`. Unlike the BATC streamer, SRT carries the transmission **exactly as sent**: the H.265 picture, every programme, the sound as transmitted and the programme guide. It needs the GStreamer SRT plugin, which the installer adds.
+Some repeaters send their transmission over the internet too, through a [Lynx-Edge](https://github.com/G8YTZ/Lynx-Edge) Public viewing hub: GB3OO, GB3UV, and GB3JT (the development transmitter), at `watch.lynx-datv.uk`. Unlike the BATC streamer, SRT carries the transmission **exactly as sent**: the H.265 picture, every programme, the sound as transmitted, the programme guide and LynxFax. It needs the GStreamer SRT plugin, which the installer adds.
 
 ![The list: SRT marks a repeater whose SRT stream is live](docs/images/srt-repeater-list.jpg)
 
 - **In the list:** **SRT** in the last column means the repeater's SRT stream is live; the panel says "Streaming now over SRT: yellow to watch". A repeater off air but streaming still shows, in white. **LIVE** is the BATC streamer, as before.
 - **Yellow:** Plays the SRT stream when it is live, otherwise the BATC stream. **MENU** offers the BATC stream as well, for its chat.
-- **Left and right:** The repeater's other programmes, as on air. GB3JT's second programme is an experimental 4K UHD (HEVC) channel, a carousel of stills.
+- **Left and right:** The repeater's other programmes, as on air. GB3JT's second programme is an experimental 4K UHD (HEVC) channel, a carousel of stills. Lynx offers the programmes that were live at its last check: if one that has just started is missing, press **0** in the list, then choose the repeater again.
 - **The guide:** Enigma2 reads a guide only on air, so Lynx reads it from the SRT stream itself, every programme's at once, ahead of time while nothing plays. The **EPG** badge, **OK** for now and next, and the **EPG** key then work as on air. On a repeater watched for the first time, give it half a minute.
+- **If the picture freezes:** When the far end restarts, Lynx notices that the stream has stopped and plays it again by itself after about ten seconds.
+
+These pictures are from early December 2026, when the EPG badge was still red; it is purple now, and the other badges came later. <!-- web only -->
 
 ![Now and next on the Lynx bar, over SRT](docs/images/srt-now-and-next.jpg)
 
 ![The programme guide, read from the SRT stream](docs/images/srt-programme-guide.jpg)
 
-- **How live is it:** Lynx checks which SRT streams are live when the list opens (if its last check is over a minute old) and every 30 minutes; **MENU, Check the SRT streams now** does it at once.
+- **How live is it:** Lynx checks which SRT streams are live when the list opens (if its last check is over a minute old) and every 30 minutes; **0**, or **MENU, Check the SRT streams now**, does it at once.
 - **Off the box:** The same streams play in VLC on a computer (`srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo`; `read:gb3jt-2` for GB3JT's UHD programme). VLC on an iPhone or iPad does not play SRT; Haivision Play Pro and Larix Player do.
 
 ### Recording to a USB stick
 
-Put a USB stick in the box (FAT32, as sticks come, or ext4) and wait a few seconds.
+Put a USB stick in the box (FAT32, as sticks come, or ext4), with at least 500 MB free, and wait a few seconds.
 
 **Formatting a stick:** If the box cannot open the stick (one prepared on a Mac often gives trouble), let Lynx format it: **blue** (Settings), then **yellow** (Format USB stick). Lynx names the stick, its size and what is on it, and asks before it erases anything. It only ever offers a USB stick: never the box's own storage, a hard disk or a memory card in the box's slot, and it asks you to take the others out if more than one stick is in. The stick becomes FAT32, which the box, a Mac and Windows all read. A few USB sticks describe themselves as hard disks; format those on a computer, as MS-DOS (FAT32).
 
+![The recordings on the stick](docs/images/usb-recordings-list.jpg)
+
 - **RECORD:** Records what you are watching: on air, an SRT stream or a BATC stream. The Lynx bar shows **REC**, the callsign and the time so far. RECORD again asks whether to stop.
 - **STOP:** Ends the recording and says how long it is.
-- **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first. **PLAY** or **OK** plays one, with the box's own player: play, pause, stop and wind are on the remote's transport keys. The Lynx bar shows the recording's name, date, picture and sound, how far in you are, and the keys; **OK** hides it and brings it back. **FILE LIST** goes back to the recordings. **STOP**, **TV** or **EXIT** goes back to the live picture. **Blue** deletes one.
+- **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first, named after the repeater and, when it sends a guide, the programme. **PLAY** or **OK** plays one; **blue** deletes it, and asks first.
 - **Changing repeater while recording:** On air, the recording holds the satellite tuner, so Lynx asks before it stops the recording to tune another repeater. You can watch a stream meanwhile, and go back on air to the repeater being recorded. Recording a stream leaves the tuner free, so you can watch anything.
 - **It stops by itself** when the stick is nearly full or taken out, or after ten minutes without a signal, and keeps what it has. On a FAT32 stick, which holds files up to 4 GB, a long recording carries on in a second part.
 - **A stream is fetched a second time** to record it, so it uses twice the download, and counts as a second viewer.
 
-Nothing is converted: picture and sound are saved as they arrive, so 5.1 (AC-3) stays 5.1, and every sound track is kept. The recordings are ordinary transport streams (`.ts`) in the stick's `movie` folder: they play in VLC on a computer. Press STOP and wait a few seconds before taking the stick out.
+Nothing is converted: picture and sound are saved as they arrive, so H.265 stays H.265, 5.1 (AC-3) stays 5.1, and every sound track is kept. The recordings are ordinary transport streams (`.ts`) in the stick's `movie` folder: they play in VLC on a computer. Press STOP and wait a few seconds before taking the stick out.
+
+**Playing a recording:**
+
+![The Lynx bar while a recording plays](docs/images/usb-playback-bar.jpg)
+
+- **PLAY/PAUSE:** Pauses, and carries on.
+- **<< and >>:** Wind back and forward.
+- **OK:** Hides the Lynx bar, and brings it back. The bar stays up until you hide it; if it is hidden, pausing or winding brings it up for a while.
+- **FILE LIST:** Back to the recordings.
+- **STOP, TV or EXIT:** Back to the live picture.
+
+### Leaving Lynx, other remotes and sound
 
 **Leaving Lynx:** Only through **MENU, Leave Lynx**, so a stray press never throws you out. What is playing carries on.
 
@@ -244,7 +325,7 @@ Nothing is converted: picture and sound are saved as they arrive, so 5.1 (AC-3) 
 
 **BATC Live:** Lynx also keeps a **BATC Live** channel list, refreshed every hour, so live streams can be watched from the box's ordinary channel list.
 
-**Surround sound:** Repeaters and streams can carry 5.1 surround as Dolby Digital (AC-3); GB3OO's tests in October 2026 played in full 5.1 through Lynx. For surround to reach your TV or AV amplifier, the box must pass it on rather than mix it down: leave Lynx (**MENU, Leave Lynx**), then on the remote **Menu, Setup, Audio, Audio Settings, Audio Formats and Output**, set both **AC3 downmix** and **DTS downmix** to **No**, and press **Save**. With either left on, a 5.1 programme plays in stereo. Stereo programmes are not affected.
+**Surround sound:** Repeaters and streams can carry 5.1 surround as Dolby Digital (AC-3); GB3OO's tests in October 2026 played in full 5.1 through Lynx. For surround to reach your TV or AV amplifier, the box must pass it on rather than mix it down: set **Dolby (AC3) sound** to **Passed on** in [Lynx's settings](#lynxs-settings). Lynx starts on **Stereo**, which suits every TV; on **Passed on**, a TV or monitor that cannot decode Dolby is silent. The sound badge on the Lynx bar shows what the repeater is sending (**AC3 5.1**), whichever you choose.
 
 ## 5. Troubleshooting
 
@@ -255,7 +336,11 @@ Nothing is converted: picture and sound are saved as they arrive, so 5.1 (AC-3) 
 - **"The tuner's LNB is not a universal one":** The tuner is in Advanced mode with another LNB type. Set it to Simple, or the LNB to Universal LNB (9750 MHz).
 - **"No signal" on a repeater you can receive:** Its listed symbol rate may be wrong. Use **MENU, Watch ... trying every symbol rate**.
 - **Sound but no picture on a stream:** Lynx tries the other player by itself if there is still no picture after 12 s; you can also press **yellow** on the bar to do it, or select the stream again: these players can miss the picture when they join a stream between keyframes. A stream whose keyframes are far apart (GB3NQ, October 2026) can stay sound-only; that is for its keeper to fix.
-- **Stereo only from a 5.1 programme:** The box is mixing it down. Set **AC3 downmix** and **DTS downmix** to **No** in its audio settings (see [Surround sound](#4-using-lynx)), and check that the TV or amplifier is set to receive surround over HDMI or optical.
+- **Stereo only from a 5.1 programme:** The box is mixing it down. Set **Dolby (AC3) sound** to **Passed on** in Lynx's settings (see [Surround sound](#leaving-lynx-other-remotes-and-sound)), and check that the TV or amplifier is set to receive surround over HDMI or optical.
+- **No sound at all from a 5.1 programme:** The TV or monitor cannot decode Dolby. Set **Dolby (AC3) sound** to **Stereo** in Lynx's settings.
+- **"No USB disk drive installed":** The box sees no stick. Put one in and wait a few seconds.
+- **"The box cannot open this USB stick":** It is probably in a format the box does not read. Lynx can [format it](#recording-to-a-usb-stick), which erases it.
+- **No Remote receivers section:** Type the hub's address in **Remote receivers' hub** in Settings. If the section is there but empty, highlight its heading: the panel says whether the hub answered.
 - **Lynx's log:** On the box, `cat /tmp/lynx.log` (cleared at each restart). Include it when reporting a problem.
 
 ## Help and feedback
@@ -264,7 +349,7 @@ Report problems and ideas on the [GitHub issues page](https://github.com/G8YTZ/L
 
 ## For developers
 
-Tests run on any PC: `python3 tests/test_plugin.py`. The code must run on Python 2.7 and 3, for older images. `CLAUDE.md` holds the working notes: how Enigma2 sees 23 cm, the box's quirks, and the decisions so far.
+Tests run on any PC: `python3 tests/test_plugin.py`. The code must run on Python 2.7 and 3, for older images. `CLAUDE.md` holds the working notes: how Enigma2 sees 23 cm, the box's quirks, and the decisions so far. <!-- web only -->
 
 ## Licence
 
