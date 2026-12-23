@@ -230,10 +230,11 @@ class LynxFax(Screen):
                 "yellow": lambda: self.link(2), "blue": lambda: self.link(3),
                 "up": lambda: self.step(1), "down": lambda: self.step(-1),
                 "left": lambda: self.subpage(-1), "right": lambda: self.subpage(1),
-                "startTeletext": self.close}
+                "startTeletext": self.close,
+                "showTv": self.close}             # TV: back to the programme (Justin, 23 Dec 2026)
         acts.update(digits)
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "NumberActions",
-                                     "DirectionActions", "InfobarTeletextActions"], acts, -2)
+                                     "DirectionActions", "InfobarTeletextActions", "InfobarActions"], acts, -2)
         self.timer = eTimer()
         try:
             self._tc = self.timer.timeout.connect(self.tick)

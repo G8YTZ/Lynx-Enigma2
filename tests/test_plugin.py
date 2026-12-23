@@ -1521,3 +1521,88 @@ def test_srt_sound_with_one_programme_of_another_number():
     assert g.sound_info()["channels"] == "2.0"
     g.sounds = {g.src: {4: {"codec": "AAC"}, 5: {"codec": "AC3"}}}
     assert g.sound_info() == {}
+
+
+def test_tv_key_goes_to_the_programme(monkeypatch):
+    """TV (23 Dec 2026): out of LynxFax, the guide and the list, to the
+    programme; from a guide opened over the list, past the list too. EXIT
+    there still goes back to the list, and TV never stops a tune."""
+    import importlib
+    import types
+    from unittest import mock
+    import enigma
+
+    class ActionMap(object):
+        def __init__(self, contexts, actions, prio=0):
+            self.contexts, self.actions, self.prio = contexts, actions, prio
+
+    class Screen(dict):
+        def __init__(self, session):
+            self.session, self.closed = session, None
+            self.onClose, self.onLayoutFinish, self.onShown, self.onHide = [], [], [], []
+
+        def setTitle(self, title):
+            pass
+
+        def close(self, *args):
+            self.closed = args
+
+    def stub(name, **kw):
+        m = mock.MagicMock()
+        m.__name__ = name
+        for k, v in kw.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+    for k in ("eTimer", "ePoint", "eSize", "gFont", "addFont"):
+        monkeypatch.setattr(enigma, k, mock.MagicMock(), raising=False)
+    monkeypatch.setattr(enigma, "getDesktop", lambda n: types.SimpleNamespace(
+        size=lambda: types.SimpleNamespace(width=lambda: 1920, height=lambda: 1080)), raising=False)
+    for k in ("RT_HALIGN_CENTER", "RT_VALIGN_CENTER"):
+        monkeypatch.setattr(enigma, k, 0, raising=False)
+    for name in ("Components", "Components.Sources", "Components.Sources.List", "Components.Sources.StaticText",
+                 "Components.Sources.CanvasSource", "Components.Label", "Components.config", "Components.MultiContent",
+                 "Components.Pixmap", "Screens", "Screens.ChoiceBox", "Screens.MessageBox"):
+        stub(name)
+    stub("Components.ActionMap", ActionMap=ActionMap)
+    stub("Components.ConfigList", ConfigListScreen=type("ConfigListScreen", (object,), {}))
+    stub("Screens.Screen", Screen=Screen)
+    for name in ("LynxRepeaters.screens", "LynxRepeaters.ttxview"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    try:
+        screens = importlib.import_module("LynxRepeaters.screens")
+        ttxview = importlib.import_module("LynxRepeaters.ttxview")
+    finally:
+        for name in ("screens", "ttxview"):
+            sys.modules.pop("LynxRepeaters." + name, None)
+
+    def press(screen, action, context):
+        """The key as Enigma2 gives it: the lowest priority number first."""
+        maps = [m for m in screen.values() if isinstance(m, ActionMap)
+                and context in m.contexts and action in m.actions]
+        min(maps, key=lambda m: m.prio).actions[action]()
+    tv, leave = ("showTv", "InfobarActions"), ("cancel", "OkCancelActions")
+
+    fax = ttxview.LynxFax(mock.MagicMock(), mock.MagicMock(), 0x100)
+    press(fax, *tv)
+    assert fax.closed == ()
+
+    done = []
+    lst = screens.RepeaterList.__new__(screens.RepeaterList)
+    lst.tuner = types.SimpleNamespace(busy=False, cancel=lambda: done.append("stopped"))
+    lst.stream_timer = types.SimpleNamespace(isActive=lambda: False)
+    lst.watching, lst.hidden = {"call": "GB3OO"}, False
+    lst._touched, lst._show = lambda: None, lambda e: done.append(e["call"])
+    lst._something_playing, lst._hide_list = lambda: True, lambda: done.append("hidden")
+    for key, expect in ((tv, ["GB3OO"]), (leave, [])):
+        guide = screens.LynxGuide(mock.MagicMock())
+        press(guide, *key)
+        del done[:]
+        lst._guide_closed(*guide.closed)
+        assert done == expect
+    del done[:]
+    lst.tuner.busy = True
+    lst.to_picture()
+    assert done == []                       # a tune in progress carries on
+    lst.tuner.busy, lst.watching = False, None
+    lst.to_picture()
+    assert done == ["hidden"]               # a channel Lynx does not know

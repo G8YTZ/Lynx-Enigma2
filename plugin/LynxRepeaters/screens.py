@@ -608,6 +608,7 @@ class RepeaterList(Screen):
         }, -1)
         self["numbers"] = ActionMap(["NumberActions"], {"0": self.update_streams}, -1)
         self["epg"] = _epg_actions(self.guide)
+        self["tv"] = _tv_actions(self.to_picture)
         self["list"].onSelectionChanged.append(self._selected)
         self["list"].onSelectionChanged.append(self._touched)
         self.data = repeaters.load()
@@ -1115,6 +1116,16 @@ class RepeaterList(Screen):
             return self._hide_list()             # a channel Lynx does not know
         self["status"].setText(_("To leave Lynx: MENU, then Leave Lynx"))
 
+    def to_picture(self):
+        """TV: back to the programme (Justin, 23 Dec 2026). Unlike EXIT it
+        never stops a tune: the picture is on its way."""
+        if self.tuner.busy or self.stream_timer.isActive() or self.hidden:
+            return
+        if self.watching:
+            self._show(self.watching)
+        elif self._something_playing():
+            self._hide_list()                    # a channel Lynx does not know
+
     def leave(self):
         """MENU, Leave Lynx: the one way out. What is playing carries on."""
         self.stream_timer.stop()
@@ -1273,9 +1284,11 @@ class RepeaterList(Screen):
         self.idle_timer.stop()
         self.session.openWithCallback(self._guide_closed, LynxGuide)
 
-    def _guide_closed(self, *args):
+    def _guide_closed(self, picture=False):
         self._child_closed()
         self._touched()
+        if picture:
+            self.to_picture()                    # TV: past the list, to the programme
 
     def _menu_chosen(self, choice):
         self._child_closed()
@@ -2505,6 +2518,12 @@ def _teletext_actions(fn):
     return ActionMap(["InfobarTeletextActions"], {"startTeletext": fn}, -1)
 
 
+def _tv_actions(fn):
+    """The TV key, as the info bar takes it (OpenATV opens the channel list
+    there). In Lynx it always goes back to the programme."""
+    return ActionMap(["InfobarActions"], {"showTv": fn}, -1)
+
+
 def teletext_pid(service):
     """The playing service's teletext PID from its PMT (Enigma2 reads the
     teletext descriptor, 0x56), or None. LynxFax from Lynx-Tx, or anyone's."""
@@ -2556,6 +2575,7 @@ class LynxGuide(Screen):
             "ok": self.close, "cancel": self.close, "red": self.close,
         }, -1)
         self["epg"] = _epg_actions(self.close)       # EPG again closes it
+        self["tv"] = _tv_actions(lambda: self.close(True))   # the programme, even if opened from the list
         self["list"].onSelectionChanged.append(self._selected)
         self.onLayoutFinish.append(self.fill)
 
