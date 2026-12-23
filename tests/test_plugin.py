@@ -1776,7 +1776,7 @@ def _load_screens(monkeypatch):
     for k in ("RT_HALIGN_CENTER", "RT_VALIGN_CENTER"):
         monkeypatch.setattr(enigma, k, 0, raising=False)
     for name in ("Components", "Components.Sources", "Components.Sources.List", "Components.Sources.StaticText",
-                 "Components.Sources.CanvasSource", "Components.Label", "Components.config", "Components.MultiContent",
+                 "Components.Sources.CanvasSource", "Components.Label", "Components.ScrollLabel", "Components.config", "Components.MultiContent",
                  "Components.Pixmap", "Screens", "Screens.ChoiceBox", "Screens.MessageBox"):
         stub(name)
     stub("Components.ActionMap", ActionMap=ActionMap)
@@ -1832,6 +1832,69 @@ def test_tv_key_goes_to_the_programme(monkeypatch):
     lst.tuner.busy, lst.watching = False, None
     lst.to_picture()
     assert done == ["hidden"]               # a channel Lynx does not know
+
+
+# The user guide on the Portal key (23 Dec 2026)
+
+def test_manual_reads_the_readme():
+    """Every section of the real README, with no Markdown left showing."""
+    import re
+    from LynxRepeaters import manual
+    sections = manual.load()
+    names = [n for n, _b in sections]
+    assert names[manual.first(sections)] == "The remote at a glance"
+    for n in ("About Lynx", "The list", "The Lynx bar", "Recording to a USB stick", "5. Troubleshooting"):
+        assert n in names
+    assert "For developers" not in names        # web only
+    for name, body in sections:
+        left = re.sub(r"\\c[0-9a-f]{8}", "", body)
+        for bad in ("**", "](", "```", "<!--", "![", "`", "\\", "|--"):
+            assert bad not in left, (name, bad)
+    remote = dict(sections)["The remote at a glance"]
+    assert manual.BOLD + "Portal" + manual.PLAIN + "\n    In the list: This guide" in remote
+    assert manual.load(["/nowhere"]) == []
+
+
+def test_manual_markdown():
+    from LynxRepeaters import manual
+    got = dict(manual.parse(
+        "# T\nHello\nthere [you](http://x).\n\n## Empty\n### One\n- **A:** b\n  - `**c**`\n![p](q)\n"
+        "```\n# not a heading\n```\n```\ntr '\\n'\n```\nGone <!-- web only -->\n"))
+    assert got["About Lynx"] == "Hello there you."
+    assert "Empty" not in got
+    B, P, dot = manual.BOLD, manual.PLAIN, u"\u2022"
+    assert got["One"].split("\n\n") == [
+        dot + " " + B + "A:" + P + " b", "    " + dot + " **c**", "    # not a heading",
+        "    (A long command: copy it from the guide on GitHub.)"]
+
+
+def test_portal_key(monkeypatch):
+    """Portal, by any of its names, opens the guide and closes it again; TV
+    goes past the list to the programme; a missing copy says so."""
+    from unittest import mock
+    screens, _ttxview, ActionMap = _load_screens(monkeypatch)
+    opened = []
+    keys = screens._portal_actions(lambda: opened.append(1))
+    for action in ("showWWW", "mark", "contextMenu"):
+        keys.actions[action]()
+    assert len(opened) == 3 and keys.prio < 0
+
+    lst = screens.RepeaterList.__new__(screens.RepeaterList)
+    lst.session, lst.idle_timer = mock.MagicMock(), mock.MagicMock()
+    lst.user_guide()
+    lst.session.openWithCallback.assert_called_with(lst._guide_closed, screens.LynxManual)
+
+    g = screens.LynxManual(mock.MagicMock())
+    g["list"].getIndex = lambda: 1
+    g.fill()
+    g["text"].setText.assert_called_with(g.sections[1][1])
+    g["portal"].actions["showWWW"]()
+    assert g.closed == ()
+    g["tv"].actions["showTv"]()
+    assert g.closed == (True,)
+    g.sections = []
+    g.fill()
+    assert "missing" in str(g["text"].setText.call_args)
 
 
 # Recording to a USB stick (23 Dec 2026)

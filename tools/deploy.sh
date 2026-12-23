@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 DEST=/usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-cp "$HERE"/plugin/LynxRepeaters/*.py "$HERE/data/repeaters.json" "$STAGE/"
+cp "$HERE"/plugin/LynxRepeaters/*.py "$HERE/data/repeaters.json" "$HERE/README.md" "$STAGE/"
 cp -R "$HERE/plugin/LynxRepeaters/eye" "$STAGE/"
 cp -R "$HERE/plugin/LynxRepeaters/ppm" "$STAGE/"
 cp -R "$HERE/plugin/LynxRepeaters/bubble" "$STAGE/"
