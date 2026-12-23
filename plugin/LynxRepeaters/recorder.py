@@ -31,7 +31,7 @@ import subprocess
 import threading
 import time
 
-from . import srt
+from . import eit, guide, srt
 from .log import log
 
 FOLDER = "movie"                    # where Enigma2 looks for recordings
@@ -43,6 +43,7 @@ QUIET_S = 600                       # nothing new for this long: finish by itsel
 RETRY_S = 3                         # an SRT stream that dropped: join again after this
 MARKER = "lynx-rec"                 # in ffmpeg's command line, to find a stray one
 ERRORS = "/tmp/lynx-rec.log"
+LABEL_MAX = 60                      # the names on one line of the recordings list
 SIDECARS = (".meta", ".ap", ".sc", ".cuts", ".eit")
 
 
@@ -197,6 +198,42 @@ def write_meta(path, name, description, when):
         f.write(u"1:0:1:0:0:0:0:0:0:0:\n%s\n%s\n%d\nLynx\n" % (clean[0], clean[1], int(when)))
 
 
+def names_text(names, most=LABEL_MAX):
+    """"G8YTZ Justin, G4ABC Dave and 3 more": as many as fit, the first
+    always (cut if need be)."""
+    text = guide.clip(names[0], most)
+    for i, n in enumerate(names[1:], 1):
+        if len(text) + 2 + len(n) > most:
+            return "%s and %d more" % (text, len(names) - i)
+        text += ", " + n
+    return text
+
+
+def rename(path, name):
+    """Another name in a finished recording's .meta, the rest left as it is
+    (on air Enigma2 writes it, with the real service reference). Only a
+    label: a stick gone or full leaves the recording as it was."""
+    meta, new = path + ".meta", path + ".meta.new"
+    try:
+        with open(meta, "rb") as f:
+            lines = f.read().split(b"\n")
+        if len(lines) < 2:
+            return
+        clean = " ".join(name.split())
+        lines[1] = clean if isinstance(clean, bytes) else clean.encode("utf-8")
+        with open(new, "wb") as f:
+            f.write(b"\n".join(lines))
+            f.flush()
+            os.fsync(f.fileno())
+        os.rename(new, meta)
+    except (IOError, OSError) as e:
+        log("record: label: %s" % e)
+        try:
+            os.remove(new)
+        except OSError:
+            pass
+
+
 def recordings(folders):
     """Every .ts recording in these folders, newest first."""
     out = []
@@ -260,7 +297,8 @@ def delete(path):
 
 
 # The three ways of recording: start(path, name, description, when), stop(),
-# and failed (words, once it has ended by itself).
+# failed (words, once it has ended by itself), and events(): the guide in
+# what is being recorded, if the job sees it.
 
 class AirJob(object):
     on_air = True
@@ -271,6 +309,9 @@ class AirJob(object):
 
     def copy(self):
         return AirJob(self.nav, self.ref)
+
+    def events(self):
+        return []                              # Enigma2 has it: see screens._look_after_recording
 
     def start(self, path, name, description, when):
         service = self.nav.recordService(self.ref)
@@ -296,13 +337,28 @@ class SrtJob(object):
     on_air = False
     CHUNK = 188 * 1024
 
-    def __init__(self, sp, read=srt.read):
-        self.sp, self.read = sp, read
+    def __init__(self, sp, read=srt.read, programme=None):
+        self.sp, self.read, self.programme = sp, read, programme
+        self.guide = eit.Reader()
         self.failed, self.stopping = None, threading.Event()
         self.thread = None
 
     def copy(self):
-        return SrtJob(self.sp, self.read)
+        return SrtJob(self.sp, self.read, self.programme)
+
+    def events(self):
+        services = self.guide.services
+        if self.programme is not None and self.programme not in services:
+            return []
+        return self.guide.events(self.programme)
+
+    def _look(self, data):
+        """The guide's own packets, out of what is being saved (the bar's
+        guide over SRT is not read again until a programme runs out)."""
+        b = bytearray(data)
+        for i in range(0, len(b) - 187, 188):
+            if b[i] == 0x47 and b[i + 2] == eit.EIT_PID and not b[i + 1] & 0x1F:
+                self.guide.feed(b[i:i + 188])
 
     def start(self, path, name, description, when):
         write_meta(path, name, description, when)
@@ -327,6 +383,10 @@ class SrtJob(object):
             count[0] += len(data)
             if count[0] >= self.CHUNK:
                 write()
+            try:
+                self._look(data)
+            except Exception as e:                 # only the label: never the recording
+                log("record: guide: %s" % e)
         try:
             while not self.stopping.is_set():
                 self.read(self.sp, 86400, feed, self.stopping.is_set)
@@ -356,6 +416,9 @@ class FfmpegJob(object):
 
     def copy(self):
         return FfmpegJob(self.url)
+
+    def events(self):
+        return []                                  # a BATC stream carries no guide
 
     def command(self, path):
         # A long look at the start: some repeaters' keyframes are far apart,
@@ -408,7 +471,7 @@ def stream_job(stream):
         from .sync import _parts
         sp = srt.spec({"srt": _parts(url)})
         if sp:
-            return SrtJob(sp)
+            return SrtJob(sp, programme=stream.get("programme"))
     return FfmpegJob(url)
 
 
@@ -425,6 +488,7 @@ class Recorder(object):
         self.job, self.entry, self.path = None, None, None
         self.told = None
         self.clock = time.time
+        self.stations, self.titles = [], []       # heard in this part, for its label
 
     @property
     def active(self):
@@ -461,9 +525,7 @@ class Recorder(object):
     def _open(self, job):
         now = self.clock()
         path = os.path.join(self.disk["folder"], file_name(self.entry["call"], self.title, self.began, self.part))
-        name = self.entry["call"] + (": " + self.title if self.title else "")
-        if self.part > 1:
-            name += " (part %d)" % self.part
+        name = self._name(self.title, self.part)
         try:
             job.start(path, name, self.description, now)
         except (IOError, OSError) as e:
@@ -471,11 +533,42 @@ class Recorder(object):
             raise Problem("The USB stick cannot be written to. It may be locked, or need checking on a computer.")
         self.job, self.path = job, path
         self.size, self.grew = 0, now
+        self.stations, self.titles = [], []
+
+    def note(self, events):
+        """What the guide of the programme being recorded says is on now
+        (Justin, 23 Dec 2026: labelled with the incoming callsign, or the
+        Media player's track): each one once, for the label. The carousel's
+        stills, 30 to 60 s each, are left out as they are from the pop-up."""
+        now = self.clock()
+        on = [e for e in events if e["title"] and guide.is_now(e, now)]
+        if not self.active or not on:
+            return
+        e = max(on, key=lambda x: x["begin"])      # an old one can linger past its end
+        if guide.on_air_station([e], now):
+            names = self.stations
+        elif guide.worth_a_pop([e], now) or e["short"].startswith("From the media player"):
+            names = self.titles
+        else:
+            return
+        if e["title"] not in names:
+            names.append(e["title"])
+
+    def _label(self, path, part, names):
+        """Once a part is finished: the stations heard in it, else what was
+        on (names); as it was if the guide said nothing."""
+        if names:
+            rename(path, self._name(names_text(names), part))
+
+    def _name(self, title, part):
+        name = self.entry["call"] + (": " + title if title else "")
+        return name + (" (part %d)" % part if part > 1 else "")
 
     def stop(self):
         """Ends it. (seconds, bytes) recorded, or None if nothing was."""
         if not self.active:
             return None
+        self.note(self.job.events())
         seconds, job = self.seconds(), self.job
         self.job = None
         job.stop()
@@ -488,6 +581,8 @@ class Recorder(object):
                 delete(self.path)
             except OSError:
                 pass
+        else:
+            self._label(self.path, self.part, self.stations or self.titles)
         total = self.done_bytes + size
         log("record: stopped after %d s, %d bytes" % (seconds, total))
         return (seconds, total) if total else None
@@ -511,6 +606,7 @@ class Recorder(object):
         if not self.active:
             return
         now = self.clock()
+        self.note(self.job.events())
         try:
             # Enigma2 and ffmpeg make the file only when something arrives.
             size = os.path.getsize(self.path) if self.size or os.path.exists(self.path) else 0
@@ -533,7 +629,8 @@ class Recorder(object):
         if now - self.grew > QUIET_S:
             return self._end("No signal for %d minutes." % (QUIET_S // 60))
         if self.disk["fs"] in ("vfat", "msdos") and size > FAT_LIMIT:
-            old, old_size = self.job, size
+            old, old_size, old_path = self.job, size, self.path
+            heard = self.stations or self.titles
             self.part += 1
             try:
                 self._open(old.copy())             # the next part first: no gap
@@ -541,6 +638,7 @@ class Recorder(object):
                 self.part -= 1
                 return self._end(str(e))
             old.stop()
+            self._label(old_path, self.part - 1, heard)
             self.done_bytes += old_size
             log("record: on to part %d" % self.part)
 

@@ -971,6 +971,7 @@ class RepeaterList(Screen):
                    else "%g MHz" % w["output"]["freq_mhz"])
             _look_after_recording(self.session)
             rec.start(job, w, title, "%s, %s" % (w["call"], how), disk)
+            rec.note(events)
         except recorder.Problem as e:
             log("record: %s" % e)
             return self._tell(_(str(e)), 10)
@@ -2860,8 +2861,20 @@ def _look_after_recording(session):
             pass
         session.open(MessageBox, text, MessageBox.TYPE_INFO, timeout=20)
     rec.told = told
+
+    def look():
+        # On air, the guide Enigma2 has for what is playing: only while that
+        # is the programme being recorded, not a stream or another one.
+        if rec.on_air:
+            try:
+                playing = session.nav.getCurrentlyPlayingServiceReference()
+                if playing is not None and playing.toString() == rec.job.ref.toString():
+                    rec.note(guide.from_live(session.nav.getCurrentService()))
+            except Exception as e:             # only the label
+                log("record: guide: %s" % e)
+        rec.tick()
     if not _rec_timer:
-        _rec_timer.extend(_timer(rec.tick))
+        _rec_timer.extend(_timer(look))
         _rec_timer[0].start(5000, False)
 
 

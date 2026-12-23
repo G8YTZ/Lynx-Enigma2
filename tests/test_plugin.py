@@ -1904,6 +1904,9 @@ class FakeJob(object):
     def stop(self):
         self.stopped += 1
 
+    def events(self):
+        return []
+
 
 def _recorder(tmp_path, monkeypatch, size=1000, fs="ext4"):
     from LynxRepeaters import recorder as rec
@@ -1989,6 +1992,88 @@ def test_record_srt_bytes_as_sent(tmp_path):
         assert f.read() == b"".join(sent) and len(calls) == 2 and not job.failed
     got = rec.recordings([str(tmp_path)])[0]
     assert got["name"] == u"GB3OO: Caf\u00e9" and got["when"] == 1700000000
+
+
+def _meta(path, name):
+    with open(path + ".meta", "wb") as f:
+        f.write(("1:0:19:1:2:3:4:0:0:0:\n%s\nabout\n1700000000\ntag\nlast" % name).encode("utf-8"))
+
+
+def _meta_lines(path):
+    with open(path + ".meta", "rb") as f:
+        return f.read().decode("utf-8").split("\n")
+
+
+def test_record_label_from_the_callsigns(tmp_path, monkeypatch):
+    """The stations heard, in order and once each; Enigma2's other lines kept."""
+    from LynxRepeaters import guide
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    slot = guide.event(1, 0, 7200, "Test Card")
+    dave = guide.event(2, 1000, 200, "G4ABC Dave", "Live on GB3OO")
+    zoe = guide.event(3, 1100, 300, u"G8YTZ Zo\u00eb", "Live on GB3OO")
+    r.note([slot])
+    r.note([guide.event(9, 990, 60, "Baddesley Clinton")])      # a carousel still
+    r.note([slot, dave])
+    now[0] = 1150.0
+    r.note([slot, dave, zoe])                                   # Dave's not yet ended in the guide
+    r.note([slot, zoe])
+    r.stop()
+    assert _meta_lines(job.path) == ["1:0:19:1:2:3:4:0:0:0:", u"GB3OO: G4ABC Dave, G8YTZ Zo\u00eb",
+                                     "about", "1700000000", "tag", "last"]
+    # No station: the Media player's tracks, a short one too
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    r.note([guide.event(4, 900, 200, "Song One", "From the media player, 3 min, repeating")])
+    r.stop()
+    assert _meta_lines(job.path)[1] == "GB3OO: Song One"
+    # Nothing in the guide: as it began. No .meta (the stick gone): no fuss
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    r.stop()
+    assert _meta_lines(job.path)[1] == "GB3OO: The Net"
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    os.remove(job.path + ".meta")
+    r.note([dave])
+    assert r.stop() and not [n for n in os.listdir(str(tmp_path / "movie")) if n.endswith(".new")]
+
+
+def test_record_label_by_part(tmp_path, monkeypatch):
+    from LynxRepeaters import guide
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch, size=3950000000, fs="vfat")
+    _meta(job.path, job.name)
+    r.note([guide.event(2, 900, 300, "G4ABC Dave", "Live on GB3OO")])
+    r.tick()
+    second = job.copies[0]
+    assert _meta_lines(job.path)[1] == "GB3OO: G4ABC Dave"
+    _meta(second.path, second.name)
+    r.note([guide.event(3, 950, 300, "G8YTZ Justin", "Live on GB3OO")])
+    r.stop()
+    assert _meta_lines(second.path)[1] == "GB3OO: G8YTZ Justin (part 2)"
+    assert _meta_lines(job.path)[1] == "GB3OO: G4ABC Dave"
+
+
+def test_record_label_length():
+    from LynxRepeaters import recorder as rec
+    names = ["G%dABC Christopher" % i for i in range(9)]
+    text = rec.names_text(names)
+    assert text == "G0ABC Christopher, G1ABC Christopher, G2ABC Christopher and 6 more"
+    assert rec.names_text(["x" * 90]).endswith("...")
+
+
+def test_record_srt_hears_the_callsign():
+    """Out of the bytes being saved, for its own programme only."""
+    from LynxRepeaters import recorder as rec
+    job = rec.SrtJob(("h", 1, "gb3jt"), programme=1)
+    now = int(time.time())
+    filler = b"\x47\x01\x01\x10" + b"\x00" * 184
+    two = b"".join(_ts_packets(_eit_section(2, [(5, now - 60, 600, b"Still")], 0x4E)))
+    job._look(filler * 3 + two + filler)
+    assert job.events() == []
+    one = b"".join(_ts_packets(_eit_section(1, [(6, now - 60, 600, b"G8YTZ Justin")], 0x4E)))
+    job._look(filler + one)
+    assert [e["title"] for e in job.events()] == ["G8YTZ Justin"]
+    assert job.copy().programme == 1
 
 
 def test_record_keys(monkeypatch):
