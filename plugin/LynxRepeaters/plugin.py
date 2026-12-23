@@ -46,6 +46,8 @@ def sessionstart(reason, session=None, **kwargs):
         return
     from . import screens
     screens.stop_stray_meters()     # a PPM ffmpeg left behind by a GUI crash
+    from . import recorder
+    recorder.stop_strays()          # and an ffmpeg still recording a stream
     screens.dolby_first_time()      # Dolby to Stereo once, so 5.1 is never silent on a TV
     if screens.cfg.supply.value == "off":
         from . import lnbpower

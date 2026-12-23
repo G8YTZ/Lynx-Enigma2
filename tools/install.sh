@@ -60,6 +60,8 @@ if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
     # brings libsrt, which Lynx also uses to see whether a stream is live.
     # On its own line, so an image without it still gets the players.
     opkg install gstreamer1.0-plugins-bad-srt >/dev/null 2>&1 || true
+    # mkfs.vfat, for Settings, Format USB stick (23 Dec 2026).
+    opkg install dosfstools >/dev/null 2>&1 || true
 fi
 PLAYERS_OK=1
 if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
