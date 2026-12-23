@@ -12,6 +12,7 @@
                  own presets; OK watches
   ManualTune     a frequency and symbol rate typed in, watched or kept as a
                  preset
+  LynxRecordings what RECORD has put on the USB stick; OK plays it
   LynxBar        a strip along the bottom while watching: callsign, town,
                  distance, frequency, symbol rate and live MER
   LynxSettings   locator, LNB supply voltage, per-band LNB oscillators
@@ -37,10 +38,10 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import dolby, guide, remote, repeaters, sound, srt, streams, sync
+from . import dolby, guide, recorder, remote, repeaters, sound, srt, streams, sync
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
-from .tuning import RepeaterTuner, _timer, live, match_playing, same_service, signal_text, tech_text, title_text
+from .tuning import STREAM_RELEASE_MS, RepeaterTuner, _timer, end_stream_players, playing_stream, live, match_playing, same_service, signal_text, tech_text, title_text
 
 try:
     _
@@ -609,6 +610,10 @@ class RepeaterList(Screen):
         self["numbers"] = ActionMap(["NumberActions"], {"0": self.update_streams}, -1)
         self["epg"] = _epg_actions(self.guide)
         self["tv"] = _tv_actions(self.to_picture)
+        self["record"] = _record_actions(self.record, self.stop_recording, self.recordings)
+        self.playing_back = False         # a recording is on screen, over Lynx
+        self.back_timer, self._bkt = _timer(self._play_recorded)
+        self.onClose.append(self.back_timer.stop)
         self["list"].onSelectionChanged.append(self._selected)
         self["list"].onSelectionChanged.append(self._touched)
         self.data = repeaters.load()
@@ -918,6 +923,13 @@ class RepeaterList(Screen):
         if rec and rec.isRecording():
             self.session.open(MessageBox, _("The box is recording. Stop the recording first."), MessageBox.TYPE_INFO)
             return
+        if recorder.get().holds(e):
+            return self._watch_recorded(e)
+        if recorder.get().on_air:
+            return self._ask_to_stop(_("%s is being recorded, and that holds the satellite tuner. Stop the recording "
+                                       "and watch %s?") % (recorder.get().entry["call"], e["call"]),
+                                     lambda: self.watch(hunt, e))
+        self.back_timer.stop()
         self.stream_timer.stop()
         # The PPM's ffmpeg holds a stream of the tuner on the box's port
         # 8001: let it go first, or the box has no tuner free to scan with.
@@ -932,6 +944,161 @@ class RepeaterList(Screen):
 
     def hunt(self):
         self.watch(hunt=True)
+
+    # Recording to a USB stick (Justin, 23 Dec 2026): RECORD starts, STOP
+    # stops, on the picture and on the list. The manual has RECORD start or
+    # stop: the second press asks first, so a stray one never ends a recording.
+
+    def record(self):
+        rec = recorder.get()
+        if rec.active:
+            return self._ask_to_stop(_("Recording %s: %s so far. Stop it?") % (
+                rec.entry["call"], recorder.length_text(rec.seconds())), self.stop_recording, stop_first=False)
+        w = self.watching
+        if not w or self.tuner.busy or self.back_timer.isActive():
+            return self._tell(_("Nothing to record yet: watch a repeater or a stream first."))
+        try:
+            job, events = self._record_source(w)
+            disk = recorder.choose(recorder.disks(recorder.read_mounts(), _own_record_folder()))
+            now = int(time.time())
+            title = next((e["title"] for e in events if guide.is_now(e, now)), "")
+            how = (_("SRT stream") if w.get("via_srt") else _("BATC stream") if w.get("via_stream")
+                   else "%g MHz" % w["output"]["freq_mhz"])
+            _look_after_recording(self.session)
+            rec.start(job, w, title, "%s, %s" % (w["call"], how), disk)
+        except recorder.Problem as e:
+            log("record: %s" % e)
+            return self._tell(_(str(e)), 10)
+        if self.bar:
+            self.bar.recording_started()
+        else:
+            self["status"].setText(_("Recording %s: press STOP to end it") % w["call"])
+
+    def _record_source(self, w):
+        """(job, guide events) for what is being watched."""
+        if w.get("via_stream"):
+            s = w.get("srt_stream") if w.get("via_srt") else None
+            play = getattr(self, "stream_play", None)
+            s = play or s or w.get("stream")         # play: the programme chosen with left/right
+            if not s:
+                raise recorder.Problem("Lynx does not know this stream's address.")
+            return recorder.stream_job(s), (sync.get_srt_guide().now_events() if w.get("via_srt") else [])
+        ref = self.session.nav.getCurrentlyPlayingServiceReference()
+        if ref is None or not ref.toString().startswith("1:"):
+            raise recorder.Problem("Nothing to record yet: watch a repeater or a stream first.")
+        try:
+            events = guide.from_live(self.session.nav.getCurrentService())
+        except Exception:
+            events = []
+        return recorder.AirJob(self.session.nav, ref), events
+
+    def stop_recording(self, quiet=False):
+        rec = recorder.get()
+        if not rec.active:
+            return
+        call = rec.entry["call"]
+        got = rec.stop()
+        if self.bar:
+            self.bar.update()
+        if quiet:
+            return
+        if got:
+            self._tell(_("Recording of %s saved: %s, %s.\nMENU, Recordings plays it.") % (
+                call, recorder.length_text(got[0]), recorder.size_text(got[1])), 6)
+        else:
+            self._tell(_("Nothing of %s was recorded.") % call)
+
+    def _tell(self, text, timeout=5):
+        self.session.open(MessageBox, text, MessageBox.TYPE_INFO, timeout=timeout)
+
+    def _ask_to_stop(self, text, then, stop_first=True):
+        def done(yes):
+            self._child_closed()
+            self._touched()
+            if yes:
+                if stop_first:
+                    self.stop_recording(quiet=True)
+                then()
+            elif self.bar and self.watching:
+                self.bar.set_entry(self.watching)    # CH+/- had put the next one's name up
+                self._select_watched()
+        self.idle_timer.stop()
+        self.session.openWithCallback(done, MessageBox, text, MessageBox.TYPE_YESNO, default=False)
+
+    def _select_watched(self):
+        for i, row in enumerate(self["list"].list or []):
+            if row[0]["call"] == self.watching["call"] and row[0].get("preset") == self.watching.get("preset"):
+                self["list"].setIndex(i)
+                return
+
+    def _watch_recorded(self, e):
+        """Back on air to the repeater being recorded: no scan, which would
+        need the tuner; just its picture again."""
+        self.stream_timer.stop()
+        self.diag_timer.stop()
+        rec = recorder.get()
+        self.back_to = dict(plain_entry(e), locked_sr_ks=rec.entry.get("locked_sr_ks"))
+        w = self.watching
+        if w and not w.get("via_stream"):
+            return self._show(dict(self.back_to))
+        if playing_stream(self.session):
+            self.session.nav.stopService()
+            end_stream_players()
+            self.back_timer.start(STREAM_RELEASE_MS, True)      # the decoder, as before a tune
+        else:
+            self._play_recorded()
+
+    def _play_recorded(self):
+        rec = recorder.get()
+        if not rec.on_air:                          # stopped meanwhile: tune as usual
+            return self.watch(entry=self.back_to)
+        self.session.nav.playService(rec.job.ref)
+        self["status"].setText(_("Watching %s") % self.back_to["call"])
+        self._show(self.back_to)
+
+    def recordings(self):
+        """FILE LIST, PLAY, or MENU, Recordings."""
+        if self.tuner.busy or self.back_timer.isActive():
+            return
+        self.idle_timer.stop()
+        self.session.openWithCallback(self._recording_chosen, LynxRecordings)
+
+    def _recording_chosen(self, path=None, picture=False):
+        self._child_closed()
+        self._touched()
+        if picture:
+            return self.to_picture() if self.bar is None else None
+        if not path:
+            return
+        self.idle_timer.stop()
+        self.diag_timer.stop()                      # its second try would play the stream over the recording
+        self.playing_back = True
+        self.chat.follow(None)
+        if self.bar:
+            self.bar.toggle_off()
+        else:
+            self.hide()
+        ref = eServiceReference("1:0:0:0:0:0:0:0:0:0:" + path.replace("%", "%25").replace(":", "%3a"))
+        try:
+            self.session.openWithCallback(self._played, _player(), ref)
+        except Exception as e:
+            log("recordings: the player: %s" % e)
+            self._played()
+            self._tell(_("The recording could not be played: %s") % e)
+
+    def _played(self, *args):
+        """The player closed (STOP, TV, EXIT or the end) and put back what
+        was on: to the live picture (Justin: TV always goes there)."""
+        self.playing_back = False
+        self._child_closed()
+        if self.bar:
+            self.chat.follow(chat_room(self.watching, self.sync.streams))
+            if not self.bar.visible:
+                self.bar.toggle()
+            return
+        self.show()
+        self._touched()
+        self.to_picture()
 
     def _progress(self, text):
         self._say(text)
@@ -1128,6 +1295,9 @@ class RepeaterList(Screen):
 
     def leave(self):
         """MENU, Leave Lynx: the one way out. What is playing carries on."""
+        if recorder.get().active:                # outside Lynx, STOP would not reach it
+            return self._ask_to_stop(_("%s is being recorded. Stop the recording and leave Lynx?")
+                                     % recorder.get().entry["call"], self.leave)
         self.stream_timer.stop()
         if self.tuner.busy:
             self.tuner.cancel()
@@ -1183,6 +1353,7 @@ class RepeaterList(Screen):
         s = s or e.get("stream")
         if not s:
             return
+        self.back_timer.stop()
         self.stream_entry = e
         self.stream_play = s
         self.srt_prog_i = 0
@@ -1272,6 +1443,11 @@ class RepeaterList(Screen):
             choices.append((_("Update the BATC stream status now (0)"), self.update_streams))
             choices.append((_("Check the SRT streams now"), self.srt.refresh))
         choices.append((_("Programme guide (EPG)"), self.guide))
+        if recorder.get().active:
+            choices.append((_("Stop recording %s") % recorder.get().entry["call"], self.stop_recording))
+        elif self.watching:
+            choices.append((_("Record %s to the USB stick") % self.watching["call"], self.record))
+        choices.append((_("Recordings"), self.recordings))
         choices.append((_("BATC chat: hide or report"), lambda: self.session.open(ChatSafety, self.chat)))
         choices.append((_("Settings"), self.settings))
         choices.append((_("Check for a newer Lynx now"), lambda: updater(self.session).check(manual=True)))
@@ -1418,6 +1594,7 @@ def _bar_skin(with_ppm):
   <widget zPosition="1" name="signal" position="%d,8" size="%d,70" font="Regular;36" halign="right" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
   <widget zPosition="1" name="tech" position="%d,78" size="%d,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
   <widget zPosition="1" name="hint" position="1240,78" size="410,44" font="Regular;20" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
+  <widget zPosition="2" name="rec_badge" position="1240,80" size="410,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00d0021b" backgroundColor="#00ffffff"/>
 """ % (x, CALL_W, x + CALL_W + 10, WHERE_END - (x + CALL_W + 10), TXT_X, VID_X, SND_X, EPG_X,
        SIGNAL_X, 1650 - SIGNAL_X, x, 1240 - x) + (
         '<widget zPosition="1" name="eye" position="1670,10" size="110,110" alphatest="blend" pixmaps="%s"/>' % ",".join(EYE_PIXMAPS)
@@ -1783,6 +1960,14 @@ class LynxBar(Screen):
         self.onLayoutFinish.append(self._vid_hide)
         self.onLayoutFinish.append(self._txt_hide)
         self["hint"] = Label()
+        # While recording, over the hint: REC, what, how long, and STOP.
+        self["rec_badge"] = Label()
+        self.rec_text = None
+        self.onLayoutFinish.append(self._rec_badge)
+        self["record"] = _record_actions(
+            lambda: self.owner and self.owner.record(),
+            lambda: self.owner and self.owner.stop_recording(),
+            lambda: self.owner and self.owner.recordings())
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.toggle,
             "green": lambda: self.owner and self.owner.bar_green(),
@@ -1958,6 +2143,11 @@ class LynxBar(Screen):
     def update(self):
         # Live values every second: what was actually locked and decoded,
         # never the list's idea of FEC or codec.
+        self._rec_badge()
+        if self.owner and self.owner.playing_back:
+            if self.meter:
+                self.meter.stop()
+            return                        # a recording is on screen: nothing here is about it
         if self.meter:
             # Streams cannot be metered (no copy of their sound to take), so
             # the meter goes and the text closes up (Justin, 2 Nov 2026).
@@ -2167,6 +2357,16 @@ class LynxBar(Screen):
         self.pop_timer.stop()
         self.visible, self.guide_mode = False, False
         self.hide()
+
+    def _rec_badge(self):
+        rec = recorder.get()
+        self._badge("rec", _("REC %s  %s   STOP ends it") % (
+            rec.entry["call"], recorder.length_text(rec.seconds())) if rec.active else "")
+
+    def recording_started(self):
+        """Shows the bar for a while, so RECORD is seen to have worked."""
+        self._rec_badge()
+        self._pop()
 
     def _snd_hide(self):
         self._snd_badge("")
@@ -2522,6 +2722,163 @@ def _tv_actions(fn):
     """The TV key, as the info bar takes it (OpenATV opens the channel list
     there). In Lynx it always goes back to the programme."""
     return ActionMap(["InfobarActions"], {"showTv": fn}, -1)
+
+
+def _record_actions(record, stop, files):
+    """RECORD, STOP and FILE LIST (or PLAY), as OpenATV names them. STOP is
+    taken as ButtonSetupActions has it: the info bar's own name for it,
+    timeshiftStop, comes with the TV key too, which must not stop anything."""
+    return ActionMap(["InfobarInstantRecord", "ButtonSetupActions", "InfobarActions"],
+                     {"instantRecord": record, "stop": stop, "showMovies": files}, -1)
+
+
+def _own_record_folder():
+    try:
+        from Components.UsageConfig import defaultMoviePath, preferredInstantRecordPath
+        return preferredInstantRecordPath() or defaultMoviePath()
+    except Exception:
+        return None
+
+
+_rec_timer = []
+
+
+def _look_after_recording(session):
+    """Room on the stick, the stick still there, the signal still coming:
+    looked at every few seconds, on the list, the picture or elsewhere."""
+    rec = recorder.get()
+
+    def told(text):
+        try:
+            from Screens import Standby
+            if Standby.inStandby:
+                return                     # nobody there; it is in the log
+        except Exception:
+            pass
+        session.open(MessageBox, text, MessageBox.TYPE_INFO, timeout=20)
+    rec.told = told
+    if not _rec_timer:
+        _rec_timer.extend(_timer(rec.tick))
+        _rec_timer[0].start(5000, False)
+
+
+def _player():
+    """The box's own movie player (pause, wind, skip as in its manual), but
+    it always closes back to Lynx: no question, no movie list."""
+    from Screens.InfoBar import MoviePlayer
+
+    class LynxPlayer(MoviePlayer):
+        def __init__(self, session, service):
+            MoviePlayer.__init__(self, session, service, fromMovieSelection=False)
+            self.skinName = "MoviePlayer"
+
+        def handleLeave(self, how):
+            self.is_closing = True
+            self.close()
+
+        def leavePlayerOnExit(self):
+            self.leavePlayer()
+
+        def showMovies(self):
+            pass                           # up and down would open the box's list
+
+    return LynxPlayer
+
+
+class LynxRecordings(Screen):
+    """The recordings on the USB stick, newest first. Closes with the path
+    to play, or (None, True) for TV: the live picture."""
+
+    skin = _scale("""
+<screen name="LynxRecordings" position="center,center" size="1600,860" title="Recordings" backgroundColor="#00141414" flags="wfNoBorder">
+  <eLabel position="0,0" size="1600,90" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="title" position="40,0" size="1500,90" font="Regular;40" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" source="list" render="Listbox" position="30,110" size="1540,620" scrollbarMode="showOnDemand" backgroundColor="#00141414" backgroundColorSelected="#00d0021b" transparent="0">
+    <convert type="TemplatedMultiContent">
+      {"template": [
+        MultiContentEntryText(pos=(12,0), size=(300,62), font=0, flags=RT_HALIGN_LEFT|RT_VALIGN_CENTER, text=0, color=0xFFD200, color_sel=0xFFFFFF),
+        MultiContentEntryText(pos=(320,0), size=(930,62), font=0, flags=RT_HALIGN_LEFT|RT_VALIGN_CENTER, text=1, color=0xFFFFFF, color_sel=0xFFFFFF),
+        MultiContentEntryText(pos=(1260,0), size=(240,62), font=1, flags=RT_HALIGN_RIGHT|RT_VALIGN_CENTER, text=2, color=0xB0B0B0, color_sel=0xFFFFFF)],
+       "fonts": [gFont("Regular", 36), gFont("Regular", 28)],
+       "itemHeight": 62}
+    </convert>
+  </widget>
+  <widget zPosition="1" name="status" position="30,745" size="1540,44" font="Regular;28" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
+  <eLabel position="40,800" size="8,44" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" source="key_red" render="Label" position="56,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+  <eLabel position="400,800" size="8,44" backgroundColor="#0000a03c"/>
+  <widget zPosition="1" source="key_green" render="Label" position="416,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+  <eLabel position="1220,800" size="8,44" backgroundColor="#000060d0"/>
+  <widget zPosition="1" source="key_blue" render="Label" position="1236,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+</screen>""")
+
+    def __init__(self, session):
+        Screen.__init__(self, session)
+        self.setTitle(_("Recordings"))
+        self["title"] = Label(_("Recordings"))
+        self["list"] = List([])
+        self["status"] = Label()
+        self["key_red"] = StaticText(_("Close"))
+        self["key_green"] = StaticText(_("Play"))
+        self["key_blue"] = StaticText(_("Delete"))
+        self.rows = []
+        self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
+            "ok": self.play, "green": self.play, "blue": self.delete,
+            "cancel": lambda: self.close(None), "red": lambda: self.close(None),
+        }, -1)
+        self["tv"] = _tv_actions(lambda: self.close(None, True))
+        self.onLayoutFinish.append(self.fill)
+
+    def fill(self):
+        found = recorder.disks(recorder.read_mounts(), _own_record_folder())
+        self.rows = recorder.recordings([d["folder"] for d in found])
+        rec = recorder.get()
+        self["list"].setList([(
+            time.strftime("%a %d %b %H:%M", time.localtime(r["when"])), r["name"],
+            _("recording") if rec.active and r["path"] == rec.path else recorder.size_text(r["size"]))
+            for r in self.rows])
+        room = []
+        for d in found:
+            try:
+                room.append(_("%s free") % recorder.size_text(recorder.free_bytes(d["path"])))
+            except OSError:
+                pass
+        if not found:
+            self["status"].setText(_("No USB stick found."))
+        elif not self.rows:
+            self["status"].setText(_("No recordings yet: RECORD starts one while you watch.   %s") % ", ".join(room))
+        else:
+            self["status"].setText(_("%d recordings   %s") % (len(self.rows), ", ".join(room)))
+
+    def _row(self):
+        i = self["list"].getIndex()
+        return self.rows[i] if i is not None and 0 <= i < len(self.rows) else None
+
+    def play(self):
+        r = self._row()
+        if r:
+            self.close(r["path"])
+
+    def delete(self):
+        r = self._row()
+        rec = recorder.get()
+        if not r:
+            return
+        if rec.active and r["path"] == rec.path:
+            self["status"].setText(_("That one is being recorded now: STOP it first."))
+            return
+
+        def done(yes):
+            if yes:
+                try:
+                    recorder.delete(r["path"])
+                except OSError as e:
+                    log("recordings: %s" % e)
+                    self["status"].setText(_("It could not be deleted: %s") % e)
+                    return
+                self.fill()
+        self.session.openWithCallback(done, MessageBox, _("Delete %s?") % r["name"],
+                                      MessageBox.TYPE_YESNO, default=False)
 
 
 def teletext_pid(service):
@@ -2884,6 +3241,10 @@ class LynxUpdater(object):
         rec = getattr(self.session.nav, "RecordTimer", None)
         if rec and rec.isRecording():
             log("update: not now, the box is recording")
+            return
+        if recorder.get().active:
+            log("update: not now, Lynx is recording")
+            self._say(_("Lynx is recording. Update it afterwards with MENU, Check for a newer Lynx now."))
             return
         import subprocess
         from . import update

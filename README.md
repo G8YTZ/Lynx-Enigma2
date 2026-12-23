@@ -223,6 +223,19 @@ Some repeaters send their transmission over the internet too, through a [Lynx-Ed
 - **How live is it:** Lynx checks which SRT streams are live when the list opens (if its last check is over a minute old) and every 30 minutes; **MENU, Check the SRT streams now** does it at once.
 - **Off the box:** The same streams play in VLC on a computer (`srt://watch.lynx-datv.uk:8890?streamid=read:gb3oo`; `read:gb3jt-2` for GB3JT's UHD programme). VLC on an iPhone or iPad does not play SRT; Haivision Play Pro and Larix Player do.
 
+### Recording to a USB stick
+
+Put a USB stick in the box (FAT32, as sticks come, or ext4) and wait a few seconds.
+
+- **RECORD:** Records what you are watching: on air, an SRT stream or a BATC stream. The Lynx bar shows **REC**, the callsign and the time so far. RECORD again asks whether to stop.
+- **STOP:** Ends the recording and says how long it is.
+- **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first. **OK** plays one, with the box's own player: pause, wind and skip as usual. **STOP**, **TV** or **EXIT** goes back to the live picture. **Blue** deletes one.
+- **Changing repeater while recording:** On air, the recording holds the satellite tuner, so Lynx asks before it stops the recording to tune another repeater. You can watch a stream meanwhile, and go back on air to the repeater being recorded. Recording a stream leaves the tuner free, so you can watch anything.
+- **It stops by itself** when the stick is nearly full or taken out, or after ten minutes without a signal, and keeps what it has. On a FAT32 stick, which holds files up to 4 GB, a long recording carries on in a second part.
+- **A stream is fetched a second time** to record it, so it uses twice the download, and counts as a second viewer.
+
+The recordings are ordinary transport streams (`.ts`) in the stick's `movie` folder: they play in VLC on a computer. Press STOP and wait a few seconds before taking the stick out.
+
 **Leaving Lynx:** Only through **MENU, Leave Lynx**, so a stray press never throws you out. What is playing carries on.
 
 **Using your TV's or amplifier's remote:** If the box is connected over HDMI to a TV or AV amplifier that supports HDMI-CEC, you can use that remote instead of the box's (tried with a Sony TV's remote, October 2026: everything worked, with **Return** for **EXIT**). Switch CEC on at both ends: on the box, **Menu, Setup, System, HDMI-CEC**; on the TV it often has a brand name (Anynet+ on Samsung, Bravia Sync on Sony, SimpLink on LG, VIERA Link on Panasonic). The arrows, **OK** and the colour buttons usually work the same. Some buttons are in different places or have other names: **EXIT** is often **Back** or **Return**, and **MENU** may be under **Tools**, **Options** or a long press. A few, such as **0** or **TEXT**, may not pass through at all: a Yamaha AV amplifier's remote (October 2026) works everything else but has no 0, its number keys being input selectors. Without **0**, update the stream status with **MENU, Update the BATC stream status now**; for typing the locator or a stream name, use the box's own remote.

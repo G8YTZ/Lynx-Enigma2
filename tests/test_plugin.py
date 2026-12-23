@@ -1523,10 +1523,8 @@ def test_srt_sound_with_one_programme_of_another_number():
     assert g.sound_info() == {}
 
 
-def test_tv_key_goes_to_the_programme(monkeypatch):
-    """TV (23 Dec 2026): out of LynxFax, the guide and the list, to the
-    programme; from a guide opened over the list, past the list too. EXIT
-    there still goes back to the list, and TV never stops a tune."""
+def _load_screens(monkeypatch):
+    """screens.py and ttxview.py against stand-ins for Enigma2's Python."""
     import importlib
     import types
     from unittest import mock
@@ -1574,6 +1572,16 @@ def test_tv_key_goes_to_the_programme(monkeypatch):
     finally:
         for name in ("screens", "ttxview"):
             sys.modules.pop("LynxRepeaters." + name, None)
+    return screens, ttxview, ActionMap
+
+
+def test_tv_key_goes_to_the_programme(monkeypatch):
+    """TV (23 Dec 2026): out of LynxFax, the guide and the list, to the
+    programme; from a guide opened over the list, past the list too. EXIT
+    there still goes back to the list, and TV never stops a tune."""
+    from unittest import mock
+    import types
+    screens, ttxview, ActionMap = _load_screens(monkeypatch)
 
     def press(screen, action, context):
         """The key as Enigma2 gives it: the lowest priority number first."""
@@ -1606,3 +1614,201 @@ def test_tv_key_goes_to_the_programme(monkeypatch):
     lst.tuner.busy, lst.watching = False, None
     lst.to_picture()
     assert done == ["hidden"]               # a channel Lynx does not know
+
+
+# Recording to a USB stick (23 Dec 2026)
+
+MOUNTS = """/dev/root / ext4 rw,relatime 0 0
+tmpfs /media tmpfs rw 0 0
+/dev/mmcblk0p9 /media/mmc ext4 rw 0 0
+/dev/sda1 /media/usb vfat rw,relatime 0 0
+/dev/sdb1 /media/My\\040Stick ext4 ro 0 0
+nas:/tv /media/net nfs rw 0 0
+"""
+
+
+def test_record_where():
+    import pytest
+    from LynxRepeaters import recorder as rec
+    d = rec.disks(MOUNTS, "/media/net/movie")
+    assert [x["path"] for x in d] == ["/media/usb", "/media/My Stick"]      # never the box's own flash
+    assert rec.choose(d, free=lambda p: 8e9)["folder"] == "/media/usb/movie"
+    with pytest.raises(rec.Problem, match="cannot be written"):
+        rec.choose(d[1:], free=lambda p: 8e9)
+    with pytest.raises(rec.Problem, match="full"):
+        rec.choose(d, free=lambda p: 1e8)
+    with pytest.raises(rec.Problem, match="No USB stick"):
+        rec.choose(rec.disks("/dev/root / ext4 rw 0 0", "/hdd/movie"))
+    none = "\n".join(l for l in MOUNTS.splitlines() if "/dev/sd" not in l)
+    assert [x["path"] for x in rec.disks(none, "/media/net/movie")] == ["/media/net"]
+    assert rec.disks(none, "/media/mmc/movie") == []
+    name = rec.file_name("GB3OO/P", u"Net: 7\u20448?", 0)
+    assert name.endswith(".ts") and not set(name) & set('/:?*"<>|')
+
+
+class FakeJob(object):
+    def __init__(self, on_air=False, size=1000):
+        self.on_air, self.size, self.failed, self.stopped = on_air, size, None, 0
+        self.copies = []
+
+    def copy(self):
+        self.copies.append(FakeJob(self.on_air, 10))
+        return self.copies[-1]
+
+    def start(self, path, name, description, when):
+        self.path, self.name = path, name
+        with open(path, "wb") as f:
+            f.truncate(self.size)
+
+    def stop(self):
+        self.stopped += 1
+
+
+def _recorder(tmp_path, monkeypatch, size=1000, fs="ext4"):
+    from LynxRepeaters import recorder as rec
+    r, now, job, said, room = rec.Recorder(), [1000.0], FakeJob(size=size), [], [9e9]
+    r.clock, r.told = (lambda: now[0]), said.append
+    monkeypatch.setattr(rec, "free_bytes", lambda p: room[0])
+    disk = {"dev": "test", "path": str(tmp_path), "fs": fs, "ro": False, "folder": str(tmp_path / "movie")}
+    r.start(job, {"call": "GB3OO", "box_khz": 1}, "The Net", "GB3OO", disk)
+    return r, now, job, said, room
+
+
+def test_record_ends_by_itself(tmp_path, monkeypatch):
+    # Full
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    now[0] += 65
+    r.tick()
+    assert r.active and not said
+    room[0] = 5e7
+    r.tick()
+    assert not r.active and job.stopped == 1 and "full" in said[0] and "0:01:05" in said[0]
+    # Nothing arrives: no empty file left
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch, size=0)
+    now[0] += 30
+    r.tick()
+    assert not r.active and "Nothing arrived" in said[0] and not os.path.exists(job.path)
+    # The file not there yet is not a stick pulled out
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    os.remove(job.path)
+    r.tick()
+    assert r.active and not said
+    # The stick pulled out
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    r.tick()
+    os.remove(job.path)
+    r.tick()
+    assert not r.active and "has gone" in said[0]
+    # A long silence: kept
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    r.tick()
+    now[0] += 500
+    r.tick()
+    assert r.active
+    now[0] += 200
+    r.tick()
+    assert not r.active and "No signal" in said[0] and os.path.exists(job.path)
+
+
+def test_record_past_4_gb_on_a_fat_stick(tmp_path, monkeypatch):
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch, size=3950000000, fs="vfat")
+    r.tick()
+    second = job.copies[0]
+    assert r.active and job.stopped == 1 and r.job is second and "part 2" in second.path
+    assert r.stop()[1] == 3950000010
+    from LynxRepeaters import recorder as rec
+    assert len(rec.recordings([str(tmp_path / "movie")])) == 2
+    rec.delete(second.path)
+    assert len(rec.recordings([str(tmp_path / "movie")])) == 1
+
+
+def test_record_srt_bytes_as_sent(tmp_path):
+    """Every byte, through a drop and a reconnection, and its .meta."""
+    from LynxRepeaters import recorder as rec
+    calls, sent = [], []
+
+    def read(sp, seconds, feed, enough):
+        calls.append(sp)
+        for n in range(300):
+            data = bytes(bytearray([0x47, n % 256])) * 658
+            sent.append(data)
+            feed(data)
+        if len(calls) == 2:
+            job.stopping.set()
+        return True
+    job = rec.SrtJob(("h", 1, "gb3oo"), read)
+    was, rec.RETRY_S = rec.RETRY_S, 0.01
+    try:
+        path = str(tmp_path / "x.ts")
+        job.start(path, u"GB3OO: Caf\u00e9", "SRT", 1700000000)
+        job.thread.join(5)
+    finally:
+        rec.RETRY_S = was
+    with open(path, "rb") as f:
+        assert f.read() == b"".join(sent) and len(calls) == 2 and not job.failed
+    got = rec.recordings([str(tmp_path)])[0]
+    assert got["name"] == u"GB3OO: Caf\u00e9" and got["when"] == 1700000000
+
+
+def test_record_keys(monkeypatch):
+    """RECORD starts; RECORD again asks; STOP stops; TV never does. On one
+    tuner, another repeater on air asks first, the same one needs no scan,
+    and a stream leaves the recording running."""
+    import types
+    from unittest import mock
+    screens, _ttx, ActionMap = _load_screens(monkeypatch)
+    rec = screens.recorder.Recorder()
+    monkeypatch.setattr(screens.recorder, "_the", [rec])
+    monkeypatch.setattr(screens.recorder, "read_mounts", lambda: MOUNTS)
+    monkeypatch.setattr(screens.recorder, "free_bytes", lambda p: 9e9)
+    monkeypatch.setattr(screens, "_look_after_recording", lambda s: None)
+    monkeypatch.setattr(screens, "stop_stray_meters", lambda: None)
+    started, asked, shown, tuned = [], [], [], []
+
+    def start(job, entry, title, description, disk):
+        rec.job, rec.entry, rec.began = job, entry, time.time()
+        started.append((type(job).__name__, entry["call"], disk["folder"]))
+    monkeypatch.setattr(rec, "start", start)
+
+    def stop():
+        rec.job = None
+        return 60, 10 ** 8
+    monkeypatch.setattr(rec, "stop", stop)
+
+    oo = {"call": "GB3OO", "box_khz": 11054000, "output": {"freq_mhz": 1304}, "locked_sr_ks": 2000}
+    hv = {"call": "GB3HV", "box_khz": 11058000, "output": {"freq_mhz": 1308},
+          "stream": {"url": "rtmp://rtmp.batc.org.uk/live/gb3hv", "key": "gb3hv"}}
+    lst = screens.RepeaterList.__new__(screens.RepeaterList)
+    timer = types.SimpleNamespace(isActive=lambda: False, stop=lambda: None, start=lambda *a: None)
+    lst.tuner = types.SimpleNamespace(busy=False, tune=lambda e, v, h: tuned.append(e["call"]))
+    lst.stream_timer = lst.back_timer = lst.diag_timer = lst.idle_timer = timer
+    lst.bar, lst.watching, lst.chat, lst.hidden = None, oo, mock.MagicMock(), False
+    lst.session = mock.MagicMock()
+    lst.session.nav.RecordTimer.isRecording.return_value = False
+    lst.session.nav.getCurrentlyPlayingServiceReference.return_value.toString.return_value = "1:0:1:1:1:1:1:0:0:0:"
+    lst.session.openWithCallback = lambda cb, *a, **k: asked.append(cb)
+    lst._touched, lst._show = lambda: None, lambda e: shown.append(e["call"])
+    lst.update({"status": mock.MagicMock(), "key_red": mock.MagicMock()})
+
+    m = screens._record_actions(lst.record, lst.stop_recording, None)
+    assert "showTv" not in m.actions and "timeshiftStop" not in m.actions
+    m.actions["instantRecord"]()
+    assert started == [("AirJob", "GB3OO", "/media/usb/movie")]
+    m.actions["instantRecord"]()
+    asked.pop()(False)
+    assert rec.active and len(started) == 1
+    lst.watch(entry=oo)                              # its picture, no scan
+    assert shown == ["GB3OO"] and not tuned
+    lst.watch(entry=hv)
+    asked.pop()(False)
+    assert rec.active and not tuned
+    lst.watch(entry=hv)
+    asked.pop()(True)
+    assert not rec.active and tuned == ["GB3HV"]
+    lst.watching, lst.stream_play = dict(hv, via_stream=True), hv["stream"]
+    lst.record()
+    assert started[-1][:2] == ("FfmpegJob", "GB3HV")
+    lst.watch(entry=oo)                              # a stream's recording does not hold the tuner
+    assert tuned[-1] == "GB3OO" and rec.active and not asked
+    m.actions["stop"]()
+    assert not rec.active
