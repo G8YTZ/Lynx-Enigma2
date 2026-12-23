@@ -2838,8 +2838,10 @@ def _player():
                       "PiPActions", "HDMIActions", "EPGActions", "EventViewActions", "AspectSelectionAction")
         READ_BYTES = 188 * 3000
         READ_EVERY_S = 10
+        POP_S = 8
 
         def __init__(self, session, service, details):
+            self.pop_until = None          # it came up by itself: when to hide again
             self.details, self.to_files = details, False
             self.scan, self.scanning, self.scanned_at, self.texts = sound.Scanner(), False, None, {}
             MoviePlayer.__init__(self, session, service, fromMovieSelection=False)
@@ -2882,13 +2884,25 @@ def _player():
         def _mayShow(self):
             pass                           # its own play state window
 
+        # It stays up until OK hides it, as on air (Justin, 23 Dec 2026), not
+        # for the box's own info bar time.
+
+        def startHideTimer(self):
+            self.hideTimer.stop()
+            self.skipToggleShow = False
+
+        def doTimerHide(self):
+            pass
+
         def OkPressed(self):
             self.toggleShow()
 
         def toggleShow(self):
             if self.skipToggleShow:        # this OK ended a pause
                 self.skipToggleShow = False
-            elif self.shown:
+                return
+            self.pop_until = None
+            if self.shown:
                 self.hide()
             else:
                 self.doShow()
@@ -2898,14 +2912,22 @@ def _player():
 
         def _state(self, state):
             self["play_badge"].setText(_play_state(state))
-            if state[3] != ">" and self.execing:
+            if state[3] != ">" and self.execing and not self.shown:
+                # Hidden with OK, then paused or wound: up for that, and a
+                # few seconds more.
+                self.pop_until = time.time() + self.POP_S
                 self.doShow()
 
         def _tick(self):
             if not self.shown:
                 return
-            if self.seekstate != self.SEEK_STATE_PLAY:
-                self.startHideTimer()      # it stays while paused or winding
+            if self.pop_until is not None:
+                if self.seekstate != self.SEEK_STATE_PLAY:
+                    self.pop_until = time.time() + self.POP_S
+                elif time.time() >= self.pop_until:
+                    self.pop_until = None
+                    self.hide()
+                    return
             try:
                 service = self.session.nav.getCurrentService()
                 seek = service and service.seek()

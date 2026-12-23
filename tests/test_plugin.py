@@ -2040,7 +2040,7 @@ def test_playing_a_recording_stays_in_lynx(tmp_path, monkeypatch):
         def __init__(self, session, service, fromMovieSelection=True):
             self.session, self.onPlayStateChanged, self.onLayoutFinish, self.onClose = session, [], [], []
             self.seekstate, self.shown, self.execing, self.skipToggleShow = self.SEEK_STATE_PLAY, True, True, False
-            self.left, self.kept = None, 0
+            self.left, self.hideTimer = None, mock.MagicMock()
             for n in ("ButtonSetupButtonActions", "MenuActions", "SeekActions"):
                 self[n] = mock.MagicMock()
 
@@ -2052,9 +2052,6 @@ def test_playing_a_recording_stays_in_lynx(tmp_path, monkeypatch):
 
         def hide(self):
             self.shown = False
-
-        def startHideTimer(self):
-            self.kept += 1
 
         def leavePlayer(self):
             self.handleLeave("ask")
@@ -2092,8 +2089,22 @@ def test_playing_a_recording_stays_in_lynx(tmp_path, monkeypatch):
     p.seekstate = (0, 4, 0, ">> 4x")
     p._state(p.seekstate)
     assert p.shown and p["play_badge"].text == ">> 4x"
+    # It came up by itself, so it goes again a few seconds after play resumes
+    p.pop_until = 0
     p._tick()
-    assert p.kept == 1
+    assert p.shown and p.pop_until > 0
+    p.seekstate = p.SEEK_STATE_PLAY
+    p._tick()
+    assert p.shown
+    p.pop_until = 0
+    p._tick()
+    assert not p.shown
+    # Brought up with OK it stays, whatever the box's own timer says
+    p.OkPressed()
+    p.startHideTimer()
+    p.doTimerHide()
+    p._tick()
+    assert p.shown and p.pop_until is None and p.hideTimer.stop.called and not p.hideTimer.start.called
     p.hide()
     p["lynx_keys"].actions["showMenu"]()
     assert p.shown and p.left is None
