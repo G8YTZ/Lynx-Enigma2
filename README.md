@@ -300,6 +300,7 @@ Put a USB stick in the box (FAT32, as sticks come, or ext4), with at least 500 M
 
 - **RECORD:** Records what you are watching: on air, an SRT stream or a BATC stream. The Lynx bar shows **REC**, the callsign and the time so far. RECORD again asks whether to stop.
 - **STOP:** Ends the recording and says how long it is.
+- **Its name:** The repeater, then whatever the repeater's guide says is on. Where a repeater running Lynx-Tx puts the incoming station in its guide, the recording is named after the callsigns heard ("GB3JT: G8YTZ Justin, G4ABC Dave"), written when it ends. On air, Lynx hears them only while you watch what is being recorded. A BATC stream carries no guide, so it has the repeater's name alone.
 - **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first, named after the repeater and, when it sends a guide, the programme. **PLAY** or **OK** plays one; **blue** deletes it, and asks first.
 - **Changing repeater while recording:** On air, the recording holds the satellite tuner, so Lynx asks before it stops the recording to tune another repeater. You can watch a stream meanwhile, and go back on air to the repeater being recorded. Recording a stream leaves the tuner free, so you can watch anything.
 - **It stops by itself** when the stick is nearly full or taken out, or after ten minutes without a signal, and keeps what it has. On a FAT32 stick, which holds files up to 4 GB, a long recording carries on in a second part.

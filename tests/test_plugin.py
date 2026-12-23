@@ -1086,6 +1086,60 @@ def test_now_next_line():
     assert guide.clip(u"Café society on the air tonight from Kent", 20).endswith(u"...")
 
 
+def test_pop_when_a_station_appears_in_an_empty_guide():
+    """GB3JT sends programme 1's guide with nothing scheduled; Lynx-Tx's On
+    air now puts "G8YTZ Justin" in it. Once the empty guide has held a
+    while, the station's arrival pops the bar; not straight after a tune."""
+    from LynxRepeaters import guide
+    t = 1797800000
+    st = guide.tidy([guide.event(9, t + 20, 6 * 3600, "G8YTZ Justin")], t + 20)
+    pop, key, q = guide.follow(None, [], t, None)            # just tuned, nothing on
+    assert (pop, key, q) == (False, None, t)
+    pop, key, q = guide.follow(key, [], t + 5, q)
+    assert key is None                                       # still settling
+    pop, key, q = guide.follow(key, st, t + 25, q)           # soon after a tune: no pop
+    assert not pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(None, [], t, None)
+    pop, key, q = guide.follow(key, [], t + 16, q)
+    assert key == guide.NOTHING_ON
+    pop, key, q = guide.follow(key, st, t + 30, q)
+    assert pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(key, st, t + 31, q)
+    assert not pop                                           # the same station: once
+    pop, key, q = guide.follow(key, [], t + 32, q)           # lost for a moment
+    assert not pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(key, st, t + 33, q)           # back: no second pop
+    assert not pop
+    pop, key, q = guide.follow(key, [], t + 7 * 3600, q)     # gone: nothing on again,
+    pop, key, q = guide.follow(key, [], t + 7 * 3600 + 16, q)   # once it has held
+    assert key == guide.NOTHING_ON and not pop
+
+
+def test_short_station_still_pops():
+    """A station 4 min 14 s long so far (Lynx-Tx extends it each minute)
+    still pops; an ordinary short programme does not."""
+    from LynxRepeaters import guide
+    t = 1797830926
+    prog = [guide.event(1, t - 600, 3600, "Philips PM5644 Test Card")]
+    st = [guide.event(9, t, 254, "G8YTZ Justin", "Live on GB3JT")]
+    still = [guide.event(3, t, 60, "Baddesley Clinton Hall Moat")]
+    old = guide.now_key(prog, t - 1)
+    assert guide.follow(old, st, t + 1, None)[0]
+    assert not guide.follow(old, still, t + 1, None)[0]
+
+
+def test_on_air_station_caption():
+    """Lynx-Tx's On air now ("G8YTZ Justin", text "Live on GB3JT") is a
+    station for the caption; an ordinary programme is not."""
+    from LynxRepeaters import guide
+    t = 1797800000
+    st = [guide.event(9, t - 60, 3600, "G8YTZ Justin", "Live on GB3JT")]
+    prog = [guide.event(1, t - 60, 3600, "Repeater News", "The week's news")]
+    assert guide.on_air_station(st, t) == "G8YTZ Justin"
+    assert guide.on_air_station(prog, t) == ""
+    assert guide.on_air_station([], t) == ""
+
+
 def test_no_pop_for_carousel_stills():
     """A still on the carousel (30 s) does not pop the bar; a programme does."""
     from LynxRepeaters import guide
@@ -1913,6 +1967,9 @@ class FakeJob(object):
     def stop(self):
         self.stopped += 1
 
+    def events(self):
+        return []
+
 
 def _recorder(tmp_path, monkeypatch, size=1000, fs="ext4"):
     from LynxRepeaters import recorder as rec
@@ -1998,6 +2055,88 @@ def test_record_srt_bytes_as_sent(tmp_path):
         assert f.read() == b"".join(sent) and len(calls) == 2 and not job.failed
     got = rec.recordings([str(tmp_path)])[0]
     assert got["name"] == u"GB3OO: Caf\u00e9" and got["when"] == 1700000000
+
+
+def _meta(path, name):
+    with open(path + ".meta", "wb") as f:
+        f.write(("1:0:19:1:2:3:4:0:0:0:\n%s\nabout\n1700000000\ntag\nlast" % name).encode("utf-8"))
+
+
+def _meta_lines(path):
+    with open(path + ".meta", "rb") as f:
+        return f.read().decode("utf-8").split("\n")
+
+
+def test_record_label_from_the_callsigns(tmp_path, monkeypatch):
+    """The stations heard, in order and once each; Enigma2's other lines kept."""
+    from LynxRepeaters import guide
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    slot = guide.event(1, 0, 7200, "Test Card")
+    dave = guide.event(2, 1000, 200, "G4ABC Dave", "Live on GB3OO")
+    zoe = guide.event(3, 1100, 300, u"G8YTZ Zo\u00eb", "Live on GB3OO")
+    r.note([slot])
+    r.note([guide.event(9, 990, 60, "Baddesley Clinton")])      # a carousel still
+    r.note([slot, dave])
+    now[0] = 1150.0
+    r.note([slot, dave, zoe])                                   # Dave's not yet ended in the guide
+    r.note([slot, zoe])
+    r.stop()
+    assert _meta_lines(job.path) == ["1:0:19:1:2:3:4:0:0:0:", u"GB3OO: G4ABC Dave, G8YTZ Zo\u00eb",
+                                     "about", "1700000000", "tag", "last"]
+    # No station: the Media player's tracks, a short one too
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    r.note([guide.event(4, 900, 200, "Song One", "From the media player, 3 min, repeating")])
+    r.stop()
+    assert _meta_lines(job.path)[1] == "GB3OO: Song One"
+    # Nothing in the guide: as it began. No .meta (the stick gone): no fuss
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    _meta(job.path, job.name)
+    r.stop()
+    assert _meta_lines(job.path)[1] == "GB3OO: The Net"
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch)
+    os.remove(job.path + ".meta")
+    r.note([dave])
+    assert r.stop() and not [n for n in os.listdir(str(tmp_path / "movie")) if n.endswith(".new")]
+
+
+def test_record_label_by_part(tmp_path, monkeypatch):
+    from LynxRepeaters import guide
+    r, now, job, said, room = _recorder(tmp_path, monkeypatch, size=3950000000, fs="vfat")
+    _meta(job.path, job.name)
+    r.note([guide.event(2, 900, 300, "G4ABC Dave", "Live on GB3OO")])
+    r.tick()
+    second = job.copies[0]
+    assert _meta_lines(job.path)[1] == "GB3OO: G4ABC Dave"
+    _meta(second.path, second.name)
+    r.note([guide.event(3, 950, 300, "G8YTZ Justin", "Live on GB3OO")])
+    r.stop()
+    assert _meta_lines(second.path)[1] == "GB3OO: G8YTZ Justin (part 2)"
+    assert _meta_lines(job.path)[1] == "GB3OO: G4ABC Dave"
+
+
+def test_record_label_length():
+    from LynxRepeaters import recorder as rec
+    names = ["G%dABC Christopher" % i for i in range(9)]
+    text = rec.names_text(names)
+    assert text == "G0ABC Christopher, G1ABC Christopher, G2ABC Christopher and 6 more"
+    assert rec.names_text(["x" * 90]).endswith("...")
+
+
+def test_record_srt_hears_the_callsign():
+    """Out of the bytes being saved, for its own programme only."""
+    from LynxRepeaters import recorder as rec
+    job = rec.SrtJob(("h", 1, "gb3jt"), programme=1)
+    now = int(time.time())
+    filler = b"\x47\x01\x01\x10" + b"\x00" * 184
+    two = b"".join(_ts_packets(_eit_section(2, [(5, now - 60, 600, b"Still")], 0x4E)))
+    job._look(filler * 3 + two + filler)
+    assert job.events() == []
+    one = b"".join(_ts_packets(_eit_section(1, [(6, now - 60, 600, b"G8YTZ Justin")], 0x4E)))
+    job._look(filler + one)
+    assert [e["title"] for e in job.events()] == ["G8YTZ Justin"]
+    assert job.copy().programme == 1
 
 
 def test_record_keys(monkeypatch):
