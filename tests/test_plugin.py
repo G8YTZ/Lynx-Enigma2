@@ -894,6 +894,170 @@ def test_guide_rows_and_fallback():
     assert guide.from_cache("1:0:1:1:1:FF01:C0AB2E:0:0:0:", now) == []   # no cache off the box
 
 
+# Formatting a USB stick (23 Dec 2026): never the wrong disk
+
+def _usb_box(tmp_path, drives, mounts="", swaps=""):
+    """A box with these drives: {name: {port, removable, size, parts, model, ro}}."""
+    from LynxRepeaters import usbformat
+    root = tmp_path / ("box%d" % len(list(tmp_path.iterdir())))
+    (root / "sys" / "block").mkdir(parents=True)
+    (root / "dev").mkdir()
+    for i, (name, d) in enumerate(sorted(drives.items())):
+        real = root / "sys" / "devices" / d.get("port", "soc/ehci/usb1/1-1/1-1:1.0/host0") / "block" / name
+        (real / "device").mkdir(parents=True)
+        size = d.get("size", 32 * 10 ** 9)
+        for f, v in (("removable", d.get("removable", 1)), ("size", size // 512), ("ro", d.get("ro", 0)),
+                     ("dev", "250:%d" % (i * 16)), ("device/vendor", "SanDisk "), ("device/model", d.get("model", "Cruzer") + "  ")):
+            (real / f).write_text("%s\n" % v)
+        for n, part in enumerate(d.get("parts", [size - 10 ** 6]), 1):
+            (real / (name + str(n))).mkdir()
+            (real / (name + str(n)) / "size").write_text("%d\n" % (part // 512))
+            (real / (name + str(n)) / "dev").write_text("250:%d\n" % (i * 16 + n))
+        (root / "sys" / "block" / name).symlink_to(real)
+        (root / "dev" / name).write_bytes(bytes(bytearray([i + 1])) * 8192)
+    (root / "mounts").write_text(mounts.replace("/dev/", str(root / "dev") + "/"))
+    (root / "swaps").write_text("Filename Type Size Used Priority\n" + swaps.replace("/dev/", str(root / "dev") + "/"))
+    (root / "fstab").write_text("")
+    (root / "known").write_text("")
+    box = usbformat.Box()
+    box.sys, box.dev, box.media = str(root / "sys"), str(root / "dev"), str(root / "media")
+    box.mounts, box.swaps, box.fstab, box.known = [str(root / n) for n in ("mounts", "swaps", "fstab", "known")]
+    return box
+
+
+SATA = {"port": "soc/ahci/ata1/host1", "removable": 0, "size": 10 ** 12}
+
+
+def test_format_only_ever_a_usb_stick(tmp_path, monkeypatch):
+    import pytest
+    from LynxRepeaters import usbformat as uf
+    monkeypatch.setattr(uf, "tool", lambda name: "/sbin/" + name)
+
+    def refused(why, *a, **k):
+        with pytest.raises(uf.Problem, match=why):
+            uf.pick(_usb_box(tmp_path, *a, **k))
+    # The stick is taken, whatever else is there and whatever its letter
+    s = uf.pick(_usb_box(tmp_path, {"sda": SATA, "mmcblk0": {}, "mmcblk1": {}, "sdb": {},
+                                    "sdc": {"removable": 0, "model": "Hard disk"}}))
+    assert (s["name"], s["label"], s["size"]) == ("sdb", "SanDisk Cruzer", 32 * 10 ** 9)
+    refused("No USB disk drive", {"mmcblk0": {}, "mmcblk1": {}, "sda": SATA})
+    refused("No USB disk drive", {"sda": dict(SATA, removable=1)})              # not on USB
+    refused("No USB disk drive", {"sda": {"size": 0}})                          # a reader with no card
+    refused("says it is a hard disk .SanDisk Expansion", {"sda": {"removable": 0, "model": "Expansion"}})
+    refused("There are 2 USB sticks", {"sda": {}, "sdb": {"size": 8 * 10 ** 9}})
+    refused("write-protected", {"sda": {"ro": 1}})
+    refused("too small", {"sda": {"size": 10 ** 8}})
+    refused("too big", {"sda": {"size": 5 * 10 ** 12}})
+    # One the box needs: mounted as part of its system, swap, or its software on it
+    refused("for itself", {"sda": {}}, "/dev/sda1 /usr ext4 rw 0 0\n")
+    refused("for itself", {"sda": {}}, "/dev/sda1 /media/.FlashExpander ext4 rw 0 0\n")
+    refused("for itself", {"sda": {}}, "", "/dev/sda1 partition 1 0 -1\n")
+    refused("for itself", {"sda": {}}, "/dev/sda1 /media/usb ext4 rw 0 0\n", "/media/usb/swapfile file 1 0 -1\n")
+    images = tmp_path / "images"
+    (images / "linuxrootfs2").mkdir(parents=True)
+    (tmp_path / "root").mkdir()
+    monkeypatch.setattr(uf.Box, "media", str(tmp_path))
+    box = _usb_box(tmp_path, {"sda": {}}, "/dev/sda1 %s ext4 rw 0 0\n" % images)
+    box.media = str(tmp_path)
+    with pytest.raises(uf.Problem, match="for itself"):
+        uf.pick(box)
+    st = os.stat("/").st_dev                                                    # root by number, "/dev/root" in mounts
+    box = _usb_box(tmp_path, {"sda": {}})
+    with open(os.path.join(box.sys, "block", "sda", "sda1", "dev"), "w") as f:
+        f.write("%d:%d" % (os.major(st), os.minor(st)))
+    with pytest.raises(uf.Problem, match="for itself"):
+        uf.pick(box)
+    monkeypatch.setattr(uf, "tool", lambda name: None)
+    refused("dosfstools", {"sda": {}})
+
+
+def test_format_refuses_a_stick_swapped_after_the_question(tmp_path, monkeypatch):
+    import pytest
+    from LynxRepeaters import recorder, usbformat as uf
+    monkeypatch.setattr(uf, "tool", lambda name: "/sbin/" + name)
+    monkeypatch.setattr(recorder, "_the", [])
+    ran = []
+    monkeypatch.setattr(uf, "_run", lambda args: ran.append(args) or True)
+    box = _usb_box(tmp_path, {"sda": {}})
+    agreed = uf.pick(box)
+    dev = os.path.join(box.dev, "sda")
+    for change in ({"sda": {"model": "Ultra"}}, {"sda": {"size": 16 * 10 ** 9}}, {"sdb": {}},
+                   {"sda": {"port": "soc/ehci/usb1/1-2/1-2:1.0/host0"}}, {"sda": {}, "sdb": {}}, {"sda": {"parts": []}}, {}):
+        with pytest.raises(uf.Problem):
+            uf.run(_usb_box(tmp_path, change), agreed)
+    with open(dev, "r+b") as f:                 # the same make and size in the same socket, another stick
+        f.seek(440)
+        f.write(b"other")
+    before = open(dev, "rb").read()
+    with pytest.raises(uf.Problem, match="changed.*Nothing was erased"):
+        uf.run(box, agreed)
+    # And the last look, at the open device itself: this one is not even a device
+    with pytest.raises(uf.Problem, match="Nothing was erased"):
+        uf.run(box, uf.pick(box))
+    assert open(dev, "rb").read() == before and not ran and not uf.busy
+    assert not [n for n in os.listdir(box.dev) if n.startswith("nomount")]
+    # Never while recording
+    rec = recorder.get()
+    rec.job = object()
+    with pytest.raises(uf.Problem, match="Lynx is recording"):
+        uf.run(box, uf.pick(box))
+
+
+def test_format_keeps_the_box_knowing_the_stick(tmp_path):
+    from LynxRepeaters import usbformat as uf
+    box = _usb_box(tmp_path, {})
+    fstab = "/dev/root / auto defaults 1 1\nUUID=AAAA-1111 /media/hdd ext4 defaults 0 0\nUUID=BBBB-2222 /media/usb auto defaults 0 0\n"
+    with open(box.fstab, "w") as f:
+        f.write(fstab)
+    with open(box.known, "w") as f:
+        f.write("BBBB-2222:/media/usb\nAAAA-1111:/media/hdd\n")
+    uf._remember(box, ["CCCC-0000"], "1234-5678")
+    assert open(box.fstab).read() == fstab
+    uf._remember(box, ["AAAA-1111"], "1234-5678")
+    assert open(box.fstab).read() == fstab.replace("UUID=AAAA-1111 /media/hdd ext4", "UUID=1234-5678 /media/hdd auto")
+    assert open(box.known).read() == "BBBB-2222:/media/usb\n1234-5678:/media/hdd\n"
+
+
+def test_recordings_on_the_transport_keys(monkeypatch):
+    import types
+    from unittest import mock
+    screens, _ttx, ActionMap = _load_screens(monkeypatch)
+    rec = screens.recorder.Recorder()
+    monkeypatch.setattr(screens.recorder, "_the", [rec])
+    lst = screens.LynxRecordings(mock.MagicMock())
+    keys = lst["actions"].actions
+    assert "blue" in keys and not set(keys) & {"red", "green", "yellow"}
+    lst.rows, lst.fill = [{"path": "/media/usb/movie/a.ts"}], lambda: None
+    lst["list"] = types.SimpleNamespace(getIndex=lambda: 0)
+    lst["status"] = mock.MagicMock()
+    lst["transport"].actions["playpauseService"]()
+    assert lst.closed == ("/media/usb/movie/a.ts",)
+    lst.closed = None
+    rec.job, rec.entry = object(), {"call": "GB3OO"}
+    monkeypatch.setattr(rec, "stop", lambda: setattr(rec, "job", None) or (5, 100))
+    lst["transport"].actions["stop"]()              # ends the recording, and stays
+    assert not rec.active and lst.closed is None
+    lst["transport"].actions["stop"]()
+    assert lst.closed == (None,)
+
+
+def test_format_asks_first(monkeypatch):
+    from unittest import mock
+    screens, _ttx, ActionMap = _load_screens(monkeypatch)
+    monkeypatch.setattr(screens.recorder, "_the", [])
+    stick = {"label": "SanDisk Cruzer", "size": 32 * 10 ** 9, "mounts": [], "partitions": []}
+    monkeypatch.setattr(screens.usbformat, "pick", lambda box: stick)
+    session = mock.MagicMock()
+    screens.format_stick(session)
+    (cb, _box, text, _kind), kw = session.openWithCallback.call_args
+    assert kw == {"default": False} and "SanDisk Cruzer, 32.0 GB" in str(text)
+    cb(False)
+    cb(None)
+    assert not session.open.called
+    cb(True)
+    assert session.open.call_args[0] == (screens.FormatStick, stick)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

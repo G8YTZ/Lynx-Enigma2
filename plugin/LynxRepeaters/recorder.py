@@ -133,7 +133,7 @@ def no_disk_text(shut=()):
     if not shut:
         return NO_DISK
     return ("The box cannot open this USB stick (%s, %s): it is probably in a format the box does not read. "
-            "Use a FAT32 stick, or format this one, which erases it." % (shut[0][0], size_text(shut[0][1])))
+            "Lynx can format it, which erases it: Settings, then yellow." % (shut[0][0], size_text(shut[0][1])))
 
 
 def choose(found, free=None, total=None, shut=()):
@@ -159,7 +159,7 @@ def choose(found, free=None, total=None, shut=()):
             best["dev"], best["path"], best["fs"], size_text(room), size_text(size), list(shut)))
         if shut and shut[0][1] > size:
             raise Problem("The box can only open a small part of this USB stick (%s, %s). It cannot open the main part "
-                          "(%s), probably because of its format. Use a FAT32 stick, or format this one, which erases it."
+                          "(%s), probably because of its format. Lynx can format it, which erases it: Settings, then yellow."
                           % (best["path"], size_text(size), size_text(shut[0][1])))
         if size < 2 * START_FREE:
             raise Problem("The USB stick at %s is too small to record on: %s in all." % (best["path"], size_text(size)))

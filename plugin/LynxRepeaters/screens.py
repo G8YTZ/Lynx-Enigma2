@@ -38,7 +38,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import dolby, guide, recorder, remote, repeaters, sound, srt, streams, sync
+from . import dolby, guide, recorder, remote, repeaters, sound, srt, streams, sync, usbformat
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import STREAM_RELEASE_MS, RepeaterTuner, _timer, end_stream_players, playing_stream, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -2526,6 +2526,8 @@ class LynxSettings(ConfigListScreen, Screen):
   <widget zPosition="1" source="key_red" render="Label" position="56,710" size="300,44" font="Regular;30" valign="center" transparent="1"/>
   <eLabel position="400,710" size="8,44" backgroundColor="#0000a03c"/>
   <widget zPosition="1" source="key_green" render="Label" position="416,710" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+  <eLabel position="760,710" size="8,44" backgroundColor="#00e6b800"/>
+  <widget zPosition="1" source="key_yellow" render="Label" position="776,710" size="480,44" font="Regular;30" valign="center" transparent="1"/>
 </screen>""")
 
     def __init__(self, session, welcome=False):
@@ -2561,9 +2563,11 @@ class LynxSettings(ConfigListScreen, Screen):
         self["config"].onSelectionChanged.append(self._help)
         self["key_red"] = StaticText(_("Cancel"))
         self["key_green"] = StaticText(_("Save"))
+        self["key_yellow"] = StaticText(_("Format USB stick"))
         self["lynx_actions"] = ActionMap(["SetupActions", "ColorActions"], {
             "save": self.save,
             "green": self.save,
+            "yellow": lambda: format_stick(self.session),
             "cancel": self.cancel,
             "red": self.cancel,
         }, -2)
@@ -2750,9 +2754,15 @@ def _record_actions(record, stop, files):
             fn()
         return pressed
     files = key("FILE LIST", files)        # KEY_FILE or KEY_PVR, or KEY_LIST (showMediaPlayer), by remote
-    return ActionMap(["InfobarInstantRecord", "ButtonSetupActions", "InfobarActions"],
+    return ActionMap(["InfobarInstantRecord", "ButtonSetupActions", "InfobarActions", "InfobarSeekActions"],
                      {"instantRecord": key("RECORD", record), "stop": key("STOP", stop),
-                      "showMovies": files, "showMediaPlayer": files}, -1)
+                      "showMovies": files, "showMediaPlayer": files, "playpauseService": files}, -1)
+
+
+def _transport_actions(play, stop):
+    """PLAY/PAUSE and STOP in the recordings list: the remote's own transport
+    keys, not coloured ones (Justin, 23 Dec 2026)."""
+    return ActionMap(["InfobarSeekActions", "ButtonSetupActions"], {"playpauseService": play, "stop": stop}, -1)
 
 
 def _own_record_folder():
@@ -2827,10 +2837,7 @@ class LynxRecordings(Screen):
     </convert>
   </widget>
   <widget zPosition="1" name="status" position="30,745" size="1540,44" font="Regular;28" valign="center" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
-  <eLabel position="40,800" size="8,44" backgroundColor="#00d0021b"/>
-  <widget zPosition="1" source="key_red" render="Label" position="56,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
-  <eLabel position="400,800" size="8,44" backgroundColor="#0000a03c"/>
-  <widget zPosition="1" source="key_green" render="Label" position="416,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+  <widget zPosition="1" name="hint" position="40,800" size="1100,44" font="Regular;30" valign="center" backgroundColor="#00141414"/>
   <eLabel position="1220,800" size="8,44" backgroundColor="#000060d0"/>
   <widget zPosition="1" source="key_blue" render="Label" position="1236,800" size="300,44" font="Regular;30" valign="center" transparent="1"/>
 </screen>""")
@@ -2841,14 +2848,13 @@ class LynxRecordings(Screen):
         self["title"] = Label(_("Recordings"))
         self["list"] = List([])
         self["status"] = Label()
-        self["key_red"] = StaticText(_("Close"))
-        self["key_green"] = StaticText(_("Play"))
+        self["hint"] = Label(_("PLAY or OK plays    EXIT closes"))
         self["key_blue"] = StaticText(_("Delete"))
         self.rows = []
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
-            "ok": self.play, "green": self.play, "blue": self.delete,
-            "cancel": lambda: self.close(None), "red": lambda: self.close(None),
+            "ok": self.play, "blue": self.delete, "cancel": lambda: self.close(None),
         }, -1)
+        self["transport"] = _transport_actions(self.play, self.stop)
         self["tv"] = _tv_actions(lambda: self.close(None, True))
         self.onLayoutFinish.append(self.fill)
 
@@ -2881,6 +2887,16 @@ class LynxRecordings(Screen):
         r = self._row()
         if r:
             self.close(r["path"])
+
+    def stop(self):
+        """STOP: ends a recording being made, else closes the list."""
+        rec = recorder.get()
+        if not rec.active:
+            return self.close(None)
+        call, got = rec.entry["call"], rec.stop()
+        self.fill()
+        self["status"].setText(_("Stopped recording %s (%s)") % (call, recorder.length_text(got[0])) if got
+                               else _("Stopped: nothing of %s was recorded") % call)
 
     def delete(self):
         r = self._row()
@@ -3187,6 +3203,84 @@ class AddStream(ConfigListScreen, Screen):
         self.close(("saved", name))
 
 
+class FormatStick(Screen):
+    """Erasing the USB stick, once the viewer has agreed: what it is doing,
+    then how it went. No key closes it while it works."""
+
+    skin = _scale("""
+<screen name="LynxFormat" position="center,center" size="1100,420" title="Format USB stick" backgroundColor="#00141414" flags="wfNoBorder">
+  <eLabel position="0,0" size="1100,90" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="title" position="40,0" size="1020,90" font="Regular;40" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="text" position="40,120" size="1020,200" font="Regular;32" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="hint" position="40,350" size="1020,44" font="Regular;28" valign="center" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
+</screen>""")
+
+    def __init__(self, session, stick):
+        Screen.__init__(self, session)
+        self.stick, self.said, self.result = stick, _("Starting..."), None
+        self.setTitle(_("Format USB stick"))
+        self["title"] = Label(_("Format USB stick"))
+        self["text"] = Label(self.said)
+        self["hint"] = Label(_("Leave the stick in, and the box on."))
+        self["actions"] = ActionMap(["OkCancelActions"], {"ok": self.leave, "cancel": self.leave}, -1)
+        self.poll, self._pc = _timer(self._poll)
+        self.onLayoutFinish.append(self._start)
+
+    def _start(self):
+        import threading
+
+        def work():
+            try:
+                room = usbformat.run(usbformat.Box(), self.stick, self._say)
+                self.result = _("Done. The stick is empty, with %s free. RECORD will use it.") % recorder.size_text(room)
+            except recorder.Problem as e:
+                self.result = _(str(e))
+            except Exception as e:
+                log("format: %r" % e)
+                self.result = _("The USB stick could not be formatted: %s") % e
+        t = threading.Thread(target=work)
+        t.daemon = True
+        t.start()
+        self.poll.start(300, False)
+
+    def _say(self, text):
+        self.said = _(text)                # from the worker: shown by the timer, on Enigma2's thread
+
+    def _poll(self):
+        if self.result is None:
+            return self["text"].setText(self.said)
+        self.poll.stop()
+        self["text"].setText(self.result)
+        self["hint"].setText(_("OK or EXIT closes"))
+
+    def leave(self):
+        if self.result is not None:
+            self.close()
+
+
+def format_stick(session):
+    """Settings, yellow: which stick, what is on it, and are you sure?"""
+    if recorder.get().active:
+        session.open(MessageBox, _("Lynx is recording. Press STOP first."), MessageBox.TYPE_INFO, timeout=10)
+        return
+    try:
+        stick = usbformat.pick(usbformat.Box())
+    except recorder.Problem as e:
+        log("format: %s" % e)
+        session.open(MessageBox, _(str(e)), MessageBox.TYPE_INFO, timeout=20)
+        return
+
+    def agreed(yes):
+        if yes:
+            session.open(FormatStick, stick)
+    session.openWithCallback(
+        agreed, MessageBox,
+        _("Erase this USB stick?\n\n%s, %s\n%s\n\nEverything on it will be lost for good. It is then formatted as FAT32, "
+          "which the box, a Mac and Windows can all read.") % (
+              stick["label"], recorder.size_text(stick["size"]), usbformat.contents(stick)),
+        MessageBox.TYPE_YESNO, default=False)
+
+
 class LynxUpdater(object):
     """At start-up, and from MENU: a newer Lynx on GitHub? Then ask (or,
     if set, just install), install it with the README's install line, and
@@ -3264,6 +3358,9 @@ class LynxUpdater(object):
         rec = getattr(self.session.nav, "RecordTimer", None)
         if rec and rec.isRecording():
             log("update: not now, the box is recording")
+            return
+        if usbformat.busy:
+            log("update: not now, Lynx is formatting a USB stick")
             return
         if recorder.get().active:
             log("update: not now, Lynx is recording")
