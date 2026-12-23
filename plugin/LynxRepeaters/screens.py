@@ -30,6 +30,7 @@ from enigma import ePoint, eServiceReference, eSize, getDesktop
 from Components.ActionMap import ActionMap
 from Components.ConfigList import ConfigListScreen
 from Components.Label import Label
+from Components.ScrollLabel import ScrollLabel
 from Components.Sources.List import List
 from Components.Sources.StaticText import StaticText
 from Components.config import (ConfigInteger, ConfigSelection, ConfigSubsection, ConfigText,
@@ -38,7 +39,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
-from . import dolby, guide, recorder, remote, repeaters, sound, srt, streams, sync, usbformat
+from . import dolby, guide, manual, recorder, remote, repeaters, sound, srt, streams, sync, usbformat
 from .eye import FRAMES as EYE_FRAMES, closure as eye_closure, frame as eye_frame, margin_db
 from .tuning import level, signal
 from .tuning import STREAM_RELEASE_MS, RepeaterTuner, _timer, end_stream_players, playing_stream, live, match_playing, same_service, signal_text, tech_text, title_text
@@ -610,6 +611,7 @@ class RepeaterList(Screen):
         self["numbers"] = ActionMap(["NumberActions"], {"0": self.update_streams}, -1)
         self["epg"] = _epg_actions(self.guide)
         self["tv"] = _tv_actions(self.to_picture)
+        self["portal"] = _portal_actions(self.user_guide)
         self["record"] = _record_actions(self.record, self.stop_recording, self.recordings)
         self.playing_back = False         # a recording is on screen, over Lynx
         self.back_timer, self._bkt = _timer(self._play_recorded)
@@ -1469,6 +1471,7 @@ class RepeaterList(Screen):
             choices.append((_("Record %s to the USB stick") % self.watching["call"], self.record))
         choices.append((_("Recordings"), self.recordings))
         choices.append((_("BATC chat: hide or report"), lambda: self.session.open(ChatSafety, self.chat)))
+        choices.append((_("User guide"), self.user_guide))
         choices.append((_("Settings"), self.settings))
         choices.append((_("Check for a newer Lynx now"), lambda: updater(self.session).check(manual=True)))
         choices.append((_("Leave Lynx"), self.leave))
@@ -1479,6 +1482,11 @@ class RepeaterList(Screen):
         """EPG: the guide for what is playing, over the list."""
         self.idle_timer.stop()
         self.session.openWithCallback(self._guide_closed, LynxGuide)
+
+    def user_guide(self):
+        """Portal: how to use Lynx, over the list."""
+        self.idle_timer.stop()
+        self.session.openWithCallback(self._guide_closed, LynxManual)
 
     def _guide_closed(self, picture=False):
         self._child_closed()
@@ -2008,6 +2016,7 @@ class LynxBar(Screen):
             "left": lambda: self._programme(-1), "right": lambda: self._programme(1),
         }, -1)
         self["epg"] = _epg_actions(lambda: self.session.open(LynxGuide))
+        self["portal"] = _portal_actions(lambda: self.session.open(LynxManual))
         self.visible = True
         # Now and next (Justin, 5 Nov 2026): OK cycles the bar, then now and
         # next in place of the technical line, then hidden, as Enigma2's own
@@ -2724,8 +2733,8 @@ class ManualTune(ConfigListScreen, Screen):
 _QR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qr")
 
 
-def _qr_pixmap():
-    path = os.path.join(_QR_DIR if _factor() > 0.8 else os.path.join(_QR_DIR, "hd"), "report.png")
+def _qr_pixmap(name="report.png"):
+    path = os.path.join(_QR_DIR if _factor() > 0.8 else os.path.join(_QR_DIR, "hd"), name)
     return path if os.path.exists(path) else None
 
 
@@ -2746,6 +2755,18 @@ def _tv_actions(fn):
     """The TV key, as the info bar takes it (OpenATV opens the channel list
     there). In Lynx it always goes back to the programme."""
     return ActionMap(["InfobarActions"], {"showTv": fn}, -1)
+
+
+def _portal_actions(fn):
+    """The Portal key (Justin, 23 Dec 2026: the user guide). On the H11S's
+    remote it is KEY_CONTEXT_MENU, which OpenATV's table for that remote also
+    calls KEY_BOOKMARKS: both are bound, by OpenATV's names for them (showWWW
+    is its "portal" for other remotes' keys too)."""
+    def pressed():
+        log("key: PORTAL")
+        fn()
+    return ActionMap(["InfobarActions", "ButtonSetupActions"],
+                     {"showWWW": pressed, "mark": pressed, "contextMenu": pressed}, -1)
 
 
 def _record_actions(record, stop, files):
@@ -2866,6 +2887,8 @@ def _player():
                 ["InfoBarMenuActions", "ColorActions", "InfobarInstantRecord", "InfobarEPGActions", "InfobarActions"],
                 {"showMenu": bar, "red": bar, "green": bar, "yellow": bar, "blue": bar, "instantRecord": bar,
                  "EPGPressed": bar, "InfoPressed": bar, "showMediaPlayer": self.showMovies}, -2)
+            self["portal"] = _portal_actions(
+                lambda: self.session.openWithCallback(self._manual_closed, LynxManual))
             self.onPlayStateChanged.append(self._state)
             self.tick, self._tc = _timer(self._tick)
             self.onLayoutFinish.append(self._begin)
@@ -2988,6 +3011,10 @@ def _player():
 
         def leavePlayerOnExit(self):
             self.leavePlayer()
+
+        def _manual_closed(self, live=False):
+            if live:                       # TV in the user guide: the live picture, as from here
+                self.leavePlayer()
 
         def showMovies(self):
             """FILE LIST: Lynx's recordings, not the box's list."""
@@ -3224,6 +3251,72 @@ class LynxGuide(Screen):
         mins = e["duration"] // 60
         self["details"].setText("%s\n%s, %d min\n\n%s" % (e["title"], when, mins,
                                                          guide.description(e)))
+
+
+class LynxManual(Screen):
+    """Portal on the remote, or MENU, User guide: the README as it was when
+    this Lynx was installed (see manual.py), its sections at the left and
+    the chosen one at the right. A QR code opens it on a phone, pictures and
+    all."""
+
+    QR = _qr_pixmap("guide.png")
+    skin = _scale("""
+<screen name="LynxManual" position="center,center" size="1760,980" title="User guide" backgroundColor="#00141414" flags="wfNoBorder">
+  <eLabel position="0,0" size="1760,90" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="title" position="40,0" size="1680,90" font="Regular;40" valign="center" foregroundColor="#00ffffff" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" source="list" render="Listbox" position="30,110" size="560,528" scrollbarMode="showOnDemand" backgroundColor="#00141414" backgroundColorSelected="#00d0021b" transparent="0">
+    <convert type="TemplatedMultiContent">
+      {"template": [
+        MultiContentEntryText(pos=(12,0), size=(530,48), font=0, flags=RT_HALIGN_LEFT|RT_VALIGN_CENTER, text=0, color=0xFFFFFF, color_sel=0xFFFFFF)],
+       "fonts": [gFont("Regular", 28)],
+       "itemHeight": 48}
+    </convert>
+  </widget>
+""" + ('<widget zPosition="1" name="qr" position="30,660" size="222,222" alphatest="off" pixmap="%s"/>' % QR if QR else "") + """
+  <widget zPosition="1" name="phone" position="270,660" size="320,222" font="Regular;26" valign="center" foregroundColor="#00b0b0b0" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="text" position="630,110" size="1100,780" font="Regular;32" foregroundColor="#00e0e0e0" backgroundColor="#00141414"/>
+  <eLabel position="40,916" size="8,44" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" source="key_red" render="Label" position="56,916" size="300,44" font="Regular;30" valign="center" transparent="1"/>
+  <widget zPosition="1" name="hint" position="630,916" size="1100,44" font="Regular;28" halign="right" valign="center" foregroundColor="#00909090" backgroundColor="#00141414"/>
+</screen>""")
+
+    def __init__(self, session):
+        Screen.__init__(self, session)
+        self.setTitle(_("User guide"))
+        self["title"] = Label(_("Lynx user guide"))
+        self["list"] = List([])
+        self["text"] = ScrollLabel()
+        if self.QR:
+            from Components.Pixmap import Pixmap
+            self["qr"] = Pixmap()
+        self["phone"] = Label(_("On a phone, with pictures:") + "\n" + manual.URL_TEXT)
+        self["key_red"] = StaticText(_("Close"))
+        self["hint"] = Label(_("Up, down: section    Left, right: turn the page    TV: picture"))
+        self.sections = manual.load()
+        back = lambda: self["text"].pageUp()
+        on = lambda: self["text"].pageDown()
+        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "DirectionActions"], {
+            "ok": on, "cancel": self.close, "red": self.close, "left": back, "right": on,
+        }, -1)
+        self["portal"] = _portal_actions(self.close)         # Portal again closes it
+        self["tv"] = _tv_actions(lambda: self.close(True))   # the programme, even if opened from the list
+        self["list"].onSelectionChanged.append(self._selected)
+        self.onLayoutFinish.append(self.fill)
+
+    def fill(self):
+        if not self.sections:
+            log("user guide: no copy beside the plugin")
+            self["text"].setText(_("The guide is missing from this box. Install Lynx again to put it back, "
+                                   "or read it on a phone."))
+            return
+        self["list"].setList([(name,) for name, _body in self.sections])
+        self["list"].setIndex(manual.first(self.sections))
+        self._selected()
+
+    def _selected(self):
+        i = self["list"].getIndex()
+        if i is not None and i < len(self.sections):
+            self["text"].setText(self.sections[i][1])
 
 
 class ChatSafety(Screen):

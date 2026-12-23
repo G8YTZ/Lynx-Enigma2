@@ -200,9 +200,12 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 | **RECORD, STOP** | Start and end a recording of what is playing | The same |
 | **FILE LIST** or **PLAY** | Your recordings | The same |
 | **MENU** | Every choice in one place | (press **EXIT** for the list first) |
+| **Portal** | This guide, on the screen | The same |
 | **0** | Check which streams are live, now | |
 | **TV** | Back to the picture | |
 | **EXIT** | Stop a tune, or back to the picture | The list |
+
+**This guide on the box:** **Portal** (or **MENU, User guide**) opens it over the picture. **Up** and **down** choose a section, **left** and **right** turn its pages, and **Portal** or **EXIT** closes it; **TV** goes straight to the picture. It is the guide to the Lynx you have installed, and needs no internet. The pictures are only in the one on GitHub: scan the QR code beside it with a phone.
 
 ### The list
 
@@ -278,7 +281,7 @@ Some repeaters send their transmission over the internet too, through a [Lynx-Ed
 - **The guide:** Enigma2 reads a guide only on air, so Lynx reads it from the SRT stream itself, every programme's at once, ahead of time while nothing plays. The **EPG** badge, **OK** for now and next, and the **EPG** key then work as on air. On a repeater watched for the first time, give it half a minute.
 - **If the picture freezes:** When the far end restarts, Lynx notices that the stream has stopped and plays it again by itself after about ten seconds.
 
-These pictures are from early December 2026, when the EPG badge was still red; it is purple now, and the other badges came later.
+These pictures are from early December 2026, when the EPG badge was still red; it is purple now, and the other badges came later. <!-- web only -->
 
 ![Now and next on the Lynx bar, over SRT](docs/images/srt-now-and-next.jpg)
 
@@ -346,7 +349,7 @@ Report problems and ideas on the [GitHub issues page](https://github.com/G8YTZ/L
 
 ## For developers
 
-Tests run on any PC: `python3 tests/test_plugin.py`. The code must run on Python 2.7 and 3, for older images. `CLAUDE.md` holds the working notes: how Enigma2 sees 23 cm, the box's quirks, and the decisions so far.
+Tests run on any PC: `python3 tests/test_plugin.py`. The code must run on Python 2.7 and 3, for older images. `CLAUDE.md` holds the working notes: how Enigma2 sees 23 cm, the box's quirks, and the decisions so far. <!-- web only -->
 
 ## Licence
 
