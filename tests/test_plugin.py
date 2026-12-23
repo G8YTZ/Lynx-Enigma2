@@ -2008,3 +2008,117 @@ def test_record_keys(monkeypatch):
     assert tuned[-1] == "GB3OO" and rec.active and not asked
     m.actions["stop"]()
     assert not rec.active
+
+
+def test_playing_a_recording_stays_in_lynx(tmp_path, monkeypatch):
+    """The box's player in the Lynx bar's clothes: details, position, and no
+    key into the box's own menus; FILE LIST goes back to Lynx's recordings."""
+    import types
+    from unittest import mock
+    screens, _ttx, ActionMap = _load_screens(monkeypatch)
+
+    class Widget(object):
+        def __init__(self, text=""):
+            self.text, self.on, self.value = text, True, None
+
+        def setText(self, t):
+            self.text = t
+
+        def setValue(self, v):
+            self.value = v
+
+        def show(self):
+            self.on = True
+
+        def hide(self):
+            self.on = False
+    monkeypatch.setattr(screens, "Label", Widget)
+
+    class MoviePlayer(dict):
+        SEEK_STATE_PLAY = (0, 0, 0, ">")
+
+        def __init__(self, session, service, fromMovieSelection=True):
+            self.session, self.onPlayStateChanged, self.onLayoutFinish, self.onClose = session, [], [], []
+            self.seekstate, self.shown, self.execing, self.skipToggleShow = self.SEEK_STATE_PLAY, True, True, False
+            self.left, self.kept = None, 0
+            for n in ("ButtonSetupButtonActions", "MenuActions", "SeekActions"):
+                self[n] = mock.MagicMock()
+
+        def doShow(self):
+            self.shown = True
+
+        def show(self):
+            self.shown = True
+
+        def hide(self):
+            self.shown = False
+
+        def startHideTimer(self):
+            self.kept += 1
+
+        def leavePlayer(self):
+            self.handleLeave("ask")
+
+        def close(self, *a):
+            self.left = a
+    for name, kw in (("Screens.InfoBar", {"MoviePlayer": MoviePlayer}), ("Components.ProgressBar", {"ProgressBar": Widget})):
+        m = types.ModuleType(name)
+        for k, v in kw.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+
+    path = str(tmp_path / "a.ts")
+    with open(path, "wb") as f:
+        f.write(b"\x47" + b"\0" * 187)
+    screens.recorder.write_meta(path, u"GB3OO: Sunday net", u"GB3OO, 1304 MHz", 1797000000)
+    session = mock.MagicMock()
+    seek = session.nav.getCurrentService.return_value.seek.return_value
+    seek.getPlayPosition.return_value, seek.getLength.return_value = (0, 90000 * 65), (0, 90000 * 650)
+    session.nav.getCurrentService.return_value.info.return_value.getInfo.return_value = 1080
+    p = screens._player()(session, None, screens.recorder.details(path))
+    assert (p["call"].text, p["where"].text) == ("GB3OO", "Sunday net")
+    assert "1304 MHz" in p["tech"].text and "STOP" in p["hint"].text
+    p["ButtonSetupButtonActions"].setEnabled.assert_called_with(False)
+    p["MenuActions"].setEnabled.assert_called_with(False)
+    assert not p["SeekActions"].setEnabled.called
+    p._begin()
+    p.scan = mock.MagicMock()
+    p.scan.info.return_value = {"codec": "AC3", "channels": "5.1", "video": "HEVC"}
+    p._tick()
+    assert p["position"].text == "0:01:05 / 0:10:50" and p["progress"].value == 10
+    assert p["snd_badge"].text == "AC3 5.1" and p["snd_badge"].on and p["vid_badge"].text.startswith("HEVC")
+    p.OkPressed()
+    assert not p.shown
+    p.seekstate = (0, 4, 0, ">> 4x")
+    p._state(p.seekstate)
+    assert p.shown and p["play_badge"].text == ">> 4x"
+    p._tick()
+    assert p.kept == 1
+    p.hide()
+    p["lynx_keys"].actions["showMenu"]()
+    assert p.shown and p.left is None
+    p.leavePlayerOnExit()
+    assert p.left == (False,)
+    p.showMovies()
+    assert p.left == (True,)
+    # Back in Lynx: FILE LIST opens the recordings, anything else the live picture
+    lst = screens.RepeaterList.__new__(screens.RepeaterList)
+    did = []
+    lst.bar, lst.playing_back = None, True
+    lst._child_closed = lst.show = lst._touched = lambda: None
+    lst.to_picture, lst.recordings = lambda: did.append("live"), lambda: did.append("files")
+    lst._played(False)
+    lst._played(True)
+    lst._played()
+    assert did == ["live", "files", "live"]
+
+
+def test_recording_sample_starts_on_a_packet(tmp_path):
+    from LynxRepeaters import recorder as rec
+    path = str(tmp_path / "a.ts")
+    with open(path, "wb") as f:
+        f.write(b"junk" + (b"\x47" + b"\1" * 187) * 100)
+    for part in (0, 0.5, 1):
+        d = rec.sample(path, part, 188 * 10)
+        assert d[:1] == b"\x47" and d[188:189] == b"\x47" and len(d) >= 188 * 9
+

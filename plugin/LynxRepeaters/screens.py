@@ -1019,7 +1019,7 @@ class RepeaterList(Screen):
         if quiet:
             return
         if got:
-            self._tell(_("Recording of %s saved: %s, %s.\nMENU, Recordings plays it.") % (
+            self._tell(_("Recording of %s saved: %s, %s.\nPress FILE LIST to play it.") % (
                 call, recorder.length_text(got[0]), recorder.size_text(got[1])), 6)
         else:
             self._tell(_("Nothing of %s was recorded.") % call)
@@ -1096,25 +1096,29 @@ class RepeaterList(Screen):
             self.hide()
         ref = eServiceReference("1:0:0:0:0:0:0:0:0:0:" + path.replace("%", "%25").replace(":", "%3a"))
         try:
-            self.session.openWithCallback(self._played, _player(), ref)
+            self.session.openWithCallback(self._played, _player(), ref, recorder.details(path))
         except Exception as e:
             log("recordings: the player: %s" % e)
             self._played()
             self._tell(_("The recording could not be played: %s") % e)
 
-    def _played(self, *args):
+    def _played(self, files=False):
         """The player closed (STOP, TV, EXIT or the end) and put back what
-        was on: to the live picture (Justin: TV always goes there)."""
+        was on: to the live picture (Justin: TV always goes there), or with
+        FILE LIST to the recordings again."""
         self.playing_back = False
         self._child_closed()
         if self.bar:
             self.chat.follow(chat_room(self.watching, self.sync.streams))
             if not self.bar.visible:
                 self.bar.toggle()
-            return
-        self.show()
-        self._touched()
-        self.to_picture()
+        else:
+            self.show()
+            self._touched()
+            if not files:
+                self.to_picture()
+        if files:
+            self.recordings()
 
     def _progress(self, text):
         self._say(text)
@@ -2795,25 +2799,184 @@ def _look_after_recording(session):
         _rec_timer[0].start(5000, False)
 
 
+def _clock(pts):
+    return recorder.length_text(max(0, pts) // 90000)
+
+
+def _play_state(state):
+    """Enigma2's play state (its last item: ">", "||", ">> 4x") as a word."""
+    return {">": _("PLAY"), "||": _("PAUSE"), "END": _("END")}.get(state[3], state[3])
+
+
+PLAYER_SKIN = """
+<screen name="LynxPlayer" position="60,930" size="1800,130" backgroundColor="#00141414" flags="wfNoBorder">
+  <eLabel position="0,0" size="12,130" backgroundColor="#00d0021b"/>
+  <widget zPosition="1" name="call" position="36,8" size="%d,70" font="Regular;54" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="where" position="%d,8" size="%d,70" font="Regular;36" valign="center" noWrap="1" foregroundColor="#00ffffff" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="vid_badge" position="%d,24" size="140,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00304860"/>
+  <widget zPosition="1" name="snd_badge" position="%d,24" size="110,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00ffffff" backgroundColor="#00404048"/>
+  <widget zPosition="1" name="position" position="%d,8" size="%d,70" font="Regular;36" halign="right" valign="center" noWrap="1" foregroundColor="#00ffd200" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="play_badge" position="1660,24" size="124,40" font="Regular;24" noWrap="1" halign="center" valign="center" foregroundColor="#00141414" backgroundColor="#00ffffff"/>
+  <widget zPosition="1" name="tech" position="36,76" size="780,40" font="Regular;28" valign="center" noWrap="1" foregroundColor="#00c0c0c0" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="hint" position="830,76" size="954,40" font="Regular;24" halign="right" valign="center" noWrap="1" foregroundColor="#00909090" backgroundColor="#00141414"/>
+  <widget zPosition="1" name="progress" position="36,118" size="1748,6" foregroundColor="#00ffd200" backgroundColor="#00404048"/>
+</screen>""" % (CALL_W, 36 + CALL_W + 10, VID_X - BADGE_GAP - (36 + CALL_W + 10), VID_X, SND_X, SND_X + 124, 1646 - (SND_X + 124))
+
+
 def _player():
-    """The box's own movie player (pause, wind, skip as in its manual), but
-    it always closes back to Lynx: no question, no movie list."""
+    """The box's own movie player, for its winding, sound tracks and resuming,
+    but looking and behaving as Lynx (Justin, 23 Dec 2026: "when playing we
+    seem to drop out of the Lynx system"): the Lynx bar with the recording's
+    details, and no key that leads into the box's own menus and lists. It
+    always closes back to Lynx."""
+    from Components.ProgressBar import ProgressBar
     from Screens.InfoBar import MoviePlayer
 
     class LynxPlayer(MoviePlayer):
-        def __init__(self, session, service):
+        skin = _scale(PLAYER_SKIN)
+        LEADS_AWAY = ("ButtonSetupButtonActions", "MenuActions", "InstantExtensionsActions", "InstantRecordActions",
+                      "PiPActions", "HDMIActions", "EPGActions", "EventViewActions", "AspectSelectionAction")
+        READ_BYTES = 188 * 3000
+        READ_EVERY_S = 10
+
+        def __init__(self, session, service, details):
+            self.details, self.to_files = details, False
+            self.scan, self.scanning, self.scanned_at, self.texts = sound.Scanner(), False, None, {}
             MoviePlayer.__init__(self, session, service, fromMovieSelection=False)
-            self.skinName = "MoviePlayer"
+            self.skinName = "LynxPlayer"
+            call, _sep, title = details["name"].partition(": ")
+            self["call"] = Label(call)
+            self["where"] = Label(title)
+            self["vid_badge"], self["snd_badge"] = Label(), Label()
+            self["position"], self["play_badge"] = Label(), Label(_("PLAY"))
+            how = details["about"].split(", ", 1)[-1]
+            self["tech"] = Label("   ".join(x for x in (
+                time.strftime(_("Recorded %a %d %b %H:%M"), time.localtime(details["when"])), how,
+                recorder.size_text(details["size"])) if x))
+            self["hint"] = Label(_("PLAY/PAUSE   << >> wind   STOP live   FILE LIST recordings   OK hide"))
+            self["progress"] = ProgressBar()
+            for name in self.LEADS_AWAY:
+                if name in self:
+                    self[name].setEnabled(False)
+            # Those keys show the bar, which says what the keys are, not a white cross.
+            bar = self.doShow
+            self["lynx_keys"] = ActionMap(
+                ["InfoBarMenuActions", "ColorActions", "InfobarInstantRecord", "InfobarEPGActions", "InfobarActions"],
+                {"showMenu": bar, "red": bar, "green": bar, "yellow": bar, "blue": bar, "instantRecord": bar,
+                 "EPGPressed": bar, "InfoPressed": bar, "showMediaPlayer": self.showMovies}, -2)
+            self.onPlayStateChanged.append(self._state)
+            self.tick, self._tc = _timer(self._tick)
+            self.onLayoutFinish.append(self._begin)
+            self.onClose.append(self._end)
+
+        def _begin(self):
+            self["vid_badge"].hide()
+            self["snd_badge"].hide()
+            self.tick.start(500, False)
+
+        def _end(self):
+            self.tick.stop()
+
+        # How the box's player shows itself: the Lynx bar only
+
+        def _mayShow(self):
+            pass                           # its own play state window
+
+        def OkPressed(self):
+            self.toggleShow()
+
+        def toggleShow(self):
+            if self.skipToggleShow:        # this OK ended a pause
+                self.skipToggleShow = False
+            elif self.shown:
+                self.hide()
+            else:
+                self.doShow()
+
+        def openEventView(self, simple=False):
+            self.doShow()
+
+        def _state(self, state):
+            self["play_badge"].setText(_play_state(state))
+            if state[3] != ">" and self.execing:
+                self.doShow()
+
+        def _tick(self):
+            if not self.shown:
+                return
+            if self.seekstate != self.SEEK_STATE_PLAY:
+                self.startHideTimer()      # it stays while paused or winding
+            try:
+                service = self.session.nav.getCurrentService()
+                seek = service and service.seek()
+                if not seek:
+                    return
+                pos, length = seek.getPlayPosition(), seek.getLength()
+            except Exception:
+                return
+            pos = pos[1] if pos and not pos[0] else 0
+            length = length[1] if length and not length[0] else 0
+            self["position"].setText("%s / %s" % (_clock(pos), _clock(length)) if length else _clock(pos))
+            part = min(1.0, max(0.0, pos / float(length))) if length else 0.0
+            self["progress"].setValue(int(part * 100))
+            self._badges(service)
+            now = time.time()
+            if not self.scanning and (self.scanned_at is None or now - self.scanned_at >= self.READ_EVERY_S):
+                self.scanned_at, self.scanning = now, True
+                import threading
+                t = threading.Thread(target=self._read, args=(part,))
+                t.daemon = True
+                t.start()
+
+        def _read(self, part):
+            """What the file itself holds about here: codecs and channels, so
+            a change between stereo and 5.1 on the way shows."""
+            try:
+                self.scan.feed(recorder.sample(self.details["path"], part, self.READ_BYTES))
+            except Exception as e:
+                log("player: %s" % e)
+            self.scanning = False
+
+        def _badges(self, service):
+            seen = self.scan.info()
+            height = None
+            try:
+                from enigma import iServiceInformation
+                height = service.info().getInfo(iServiceInformation.sVideoHeight)
+            except Exception:
+                pass
+            channels = seen.get("channels")
+            if seen.get("codec") == "AAC" and channels == "1.0":
+                channels = None            # may be stereo made from mono (HE-AAC v2): do not say
+            for name, text in (("vid_badge", sound.video_label(seen.get("video"), height if height and height > 0 else None)),
+                               ("snd_badge", sound.label(seen.get("codec"), channels))):
+                if self.texts.get(name) != text:
+                    self.texts[name] = text
+                    self[name].setText(text)
+                    if text:
+                        self[name].show()
+                    else:
+                        self[name].hide()
+
+        # Leaving: always to Lynx
 
         def handleLeave(self, how):
             self.is_closing = True
-            self.close()
+            self.close(self.to_files)
 
         def leavePlayerOnExit(self):
             self.leavePlayer()
 
         def showMovies(self):
-            pass                           # up and down would open the box's list
+            """FILE LIST: Lynx's recordings, not the box's list."""
+            self.to_files = True
+            self.leavePlayer()
+
+        def up(self):
+            pass                           # the box's list, too
+
+        def down(self):
+            pass
 
     return LynxPlayer
 

@@ -231,12 +231,12 @@ Put a USB stick in the box (FAT32, as sticks come, or ext4) and wait a few secon
 
 - **RECORD:** Records what you are watching: on air, an SRT stream or a BATC stream. The Lynx bar shows **REC**, the callsign and the time so far. RECORD again asks whether to stop.
 - **STOP:** Ends the recording and says how long it is.
-- **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first. **PLAY** or **OK** plays one, with the box's own player: play, pause, stop and wind are on the remote's transport keys. **STOP**, **TV** or **EXIT** goes back to the live picture. **Blue** deletes one.
+- **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first. **PLAY** or **OK** plays one, with the box's own player: play, pause, stop and wind are on the remote's transport keys. The Lynx bar shows the recording's name, date, picture and sound, how far in you are, and the keys; it hides after a few seconds, and **OK** brings it back. **FILE LIST** goes back to the recordings. **STOP**, **TV** or **EXIT** goes back to the live picture. **Blue** deletes one.
 - **Changing repeater while recording:** On air, the recording holds the satellite tuner, so Lynx asks before it stops the recording to tune another repeater. You can watch a stream meanwhile, and go back on air to the repeater being recorded. Recording a stream leaves the tuner free, so you can watch anything.
 - **It stops by itself** when the stick is nearly full or taken out, or after ten minutes without a signal, and keeps what it has. On a FAT32 stick, which holds files up to 4 GB, a long recording carries on in a second part.
 - **A stream is fetched a second time** to record it, so it uses twice the download, and counts as a second viewer.
 
-The recordings are ordinary transport streams (`.ts`) in the stick's `movie` folder: they play in VLC on a computer. Press STOP and wait a few seconds before taking the stick out.
+Nothing is converted: picture and sound are saved as they arrive, so 5.1 (AC-3) stays 5.1, and every sound track is kept. The recordings are ordinary transport streams (`.ts`) in the stick's `movie` folder: they play in VLC on a computer. Press STOP and wait a few seconds before taking the stick out.
 
 **Leaving Lynx:** Only through **MENU, Leave Lynx**, so a stray press never throws you out. What is playing carries on.
 

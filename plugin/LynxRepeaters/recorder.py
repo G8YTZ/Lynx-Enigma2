@@ -163,8 +163,8 @@ def choose(found, free=None, total=None, shut=()):
                           % (best["path"], size_text(size), size_text(shut[0][1])))
         if size < 2 * START_FREE:
             raise Problem("The USB stick at %s is too small to record on: %s in all." % (best["path"], size_text(size)))
-        raise Problem("The USB stick at %s is full: %s free of %s. Delete some recordings with MENU, Recordings, "
-                      "or other files on a computer." % (best["path"], size_text(room), size_text(size)))
+        raise Problem("The USB stick at %s is full: %s free of %s. Press FILE LIST to delete some recordings, "
+                      "or delete other files on a computer." % (best["path"], size_text(room), size_text(size)))
     return best
 
 
@@ -224,6 +224,28 @@ def recordings(folders):
             out.append({"path": path, "name": name, "about": about, "when": when, "size": st.st_size})
     out.sort(key=lambda r: r["when"], reverse=True)
     return out
+
+
+def details(path):
+    """One recording, as recordings() gives it."""
+    for r in recordings([os.path.dirname(path)]):
+        if r["path"] == path:
+            return r
+    return {"path": path, "name": os.path.basename(path)[:-3], "about": "", "when": time.time(), "size": 0}
+
+
+def sample(path, part, count):
+    """Transport stream packets from this far (0 to 1) into a recording,
+    starting on a packet."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(max(0, min(int(size * part), size - count)) // 188 * 188)
+        data = f.read(count)
+    for i in range(min(188, max(0, len(data) - 376))):
+        if data[i:i + 1] == data[i + 188:i + 189] == data[i + 376:i + 377] == b"\x47":
+            return data[i:]
+    return data
 
 
 def delete(path):
