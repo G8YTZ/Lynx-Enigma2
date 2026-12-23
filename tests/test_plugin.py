@@ -1086,6 +1086,60 @@ def test_now_next_line():
     assert guide.clip(u"Café society on the air tonight from Kent", 20).endswith(u"...")
 
 
+def test_pop_when_a_station_appears_in_an_empty_guide():
+    """GB3JT sends programme 1's guide with nothing scheduled; Lynx-Tx's On
+    air now puts "G8YTZ Justin" in it. Once the empty guide has held a
+    while, the station's arrival pops the bar; not straight after a tune."""
+    from LynxRepeaters import guide
+    t = 1797800000
+    st = guide.tidy([guide.event(9, t + 20, 6 * 3600, "G8YTZ Justin")], t + 20)
+    pop, key, q = guide.follow(None, [], t, None)            # just tuned, nothing on
+    assert (pop, key, q) == (False, None, t)
+    pop, key, q = guide.follow(key, [], t + 5, q)
+    assert key is None                                       # still settling
+    pop, key, q = guide.follow(key, st, t + 25, q)           # soon after a tune: no pop
+    assert not pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(None, [], t, None)
+    pop, key, q = guide.follow(key, [], t + 16, q)
+    assert key == guide.NOTHING_ON
+    pop, key, q = guide.follow(key, st, t + 30, q)
+    assert pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(key, st, t + 31, q)
+    assert not pop                                           # the same station: once
+    pop, key, q = guide.follow(key, [], t + 32, q)           # lost for a moment
+    assert not pop and key[1] == "G8YTZ Justin"
+    pop, key, q = guide.follow(key, st, t + 33, q)           # back: no second pop
+    assert not pop
+    pop, key, q = guide.follow(key, [], t + 7 * 3600, q)     # gone: nothing on again,
+    pop, key, q = guide.follow(key, [], t + 7 * 3600 + 16, q)   # once it has held
+    assert key == guide.NOTHING_ON and not pop
+
+
+def test_short_station_still_pops():
+    """A station 4 min 14 s long so far (Lynx-Tx extends it each minute)
+    still pops; an ordinary short programme does not."""
+    from LynxRepeaters import guide
+    t = 1797830926
+    prog = [guide.event(1, t - 600, 3600, "Philips PM5644 Test Card")]
+    st = [guide.event(9, t, 254, "G8YTZ Justin", "Live on GB3JT")]
+    still = [guide.event(3, t, 60, "Baddesley Clinton Hall Moat")]
+    old = guide.now_key(prog, t - 1)
+    assert guide.follow(old, st, t + 1, None)[0]
+    assert not guide.follow(old, still, t + 1, None)[0]
+
+
+def test_on_air_station_caption():
+    """Lynx-Tx's On air now ("G8YTZ Justin", text "Live on GB3JT") is a
+    station for the caption; an ordinary programme is not."""
+    from LynxRepeaters import guide
+    t = 1797800000
+    st = [guide.event(9, t - 60, 3600, "G8YTZ Justin", "Live on GB3JT")]
+    prog = [guide.event(1, t - 60, 3600, "Repeater News", "The week's news")]
+    assert guide.on_air_station(st, t) == "G8YTZ Justin"
+    assert guide.on_air_station(prog, t) == ""
+    assert guide.on_air_station([], t) == ""
+
+
 def test_no_pop_for_carousel_stills():
     """A still on the carousel (30 s) does not pop the bar; a programme does."""
     from LynxRepeaters import guide
