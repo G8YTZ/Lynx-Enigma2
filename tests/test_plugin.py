@@ -1152,11 +1152,23 @@ def test_station_caption_with_the_bar_hidden(monkeypatch):
     for visible in (False, True):
         bar = mock.MagicMock()
         bar.entry, bar.visible, bar.now_key, bar.quiet_since = {}, visible, None, None
+        bar.programme_title = ""
         for events in (sched, station, station):
             monkeypatch.setattr(guide, "from_live", lambda service: events)
             screens.LynxBar._guide(bar, None)
         bar.caption.station.assert_called_once_with("G8YTZ Justin")
         assert not bar._pop.called and bar.visible is visible
+        # The same programme back after the station, and its other part (the
+        # guide can flip between them): no pop. A different one pops.
+        rest = [guide.event(3, now - 2, 2000, "Morse Lessons 19-21")]
+        for events in (rest, sched, rest):
+            monkeypatch.setattr(guide, "from_live", lambda service: events)
+            screens.LynxBar._guide(bar, None)
+        assert not bar._pop.called
+        other = [guide.event(4, now - 1, 2000, "Surround Sound Test")]
+        monkeypatch.setattr(guide, "from_live", lambda service: other)
+        screens.LynxBar._guide(bar, None)
+        bar._pop.assert_called_once_with()
 
 
 def test_no_pop_for_carousel_stills():
