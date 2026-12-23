@@ -961,7 +961,9 @@ class RepeaterList(Screen):
             return self._tell(_("Nothing to record yet: watch a repeater or a stream first."))
         try:
             job, events = self._record_source(w)
-            disk = recorder.choose(recorder.disks(recorder.read_mounts(), _own_record_folder()))
+            mounts = recorder.read_mounts()
+            disk = recorder.choose(recorder.disks(mounts, _own_record_folder()),
+                                   shut=recorder.unopened(recorder.read_partitions(), mounts))
             now = int(time.time())
             title = next((e["title"] for e in events if guide.is_now(e, now)), "")
             how = (_("SRT stream") if w.get("via_srt") else _("BATC stream") if w.get("via_stream")
@@ -978,10 +980,12 @@ class RepeaterList(Screen):
 
     def _no_disk(self):
         """Says so when there is nothing to record on or play from."""
-        if recorder.disks(recorder.read_mounts(), _own_record_folder()):
+        mounts = recorder.read_mounts()
+        if recorder.disks(mounts, _own_record_folder()):
             return False
-        log("record: no USB disk")
-        self._tell(_(recorder.NO_DISK), 8)
+        shut = recorder.unopened(recorder.read_partitions(), mounts)
+        log("record: no USB disk; not opened: %s" % shut)
+        self._tell(_(recorder.no_disk_text(shut)), 10 if shut else 8)
         return True
 
     def _record_source(self, w):

@@ -1627,6 +1627,27 @@ nas:/tv /media/net nfs rw 0 0
 """
 
 
+def test_record_stick_from_a_mac():
+    """Its small EFI partition is mounted and looks full; the main one is not."""
+    import pytest
+    from LynxRepeaters import recorder as rec
+    parts = """major minor  #blocks  name
+
+ 179        0    7634944 mmcblk0
+   8        0   62500000 sda
+   8        1     204800 sda1
+   8        2   62290000 sda2
+"""
+    mounts = "/dev/root / ext4 rw 0 0\n/dev/sda1 /media/usb vfat rw 0 0\n"
+    shut = rec.unopened(parts, mounts)
+    assert shut == [("/dev/sda2", 62290000 * 1024)]
+    with pytest.raises(rec.Problem, match="small part.*209 MB.*main part .63.8 GB"):
+        rec.choose(rec.disks(mounts), free=lambda p: 2e8, total=lambda p: 209e6, shut=shut)
+    assert rec.unopened(parts, mounts + "/dev/sda2 /media/usb2 ext4 rw 0 0\n") == []
+    assert "cannot open" in rec.no_disk_text(rec.unopened(parts, "/dev/root / ext4 rw 0 0\n"))
+    assert rec.no_disk_text(rec.unopened("", "")) == rec.NO_DISK
+
+
 def test_record_where():
     import pytest
     from LynxRepeaters import recorder as rec
@@ -1635,8 +1656,10 @@ def test_record_where():
     assert rec.choose(d, free=lambda p: 8e9)["folder"] == "/media/usb/movie"
     with pytest.raises(rec.Problem, match="cannot be written"):
         rec.choose(d[1:], free=lambda p: 8e9)
-    with pytest.raises(rec.Problem, match="full"):
-        rec.choose(d, free=lambda p: 1e8)
+    with pytest.raises(rec.Problem, match="/media/usb is full: 100 MB free of 32.0 GB"):
+        rec.choose(d[:1], free=lambda p: 1e8, total=lambda p: 32e9)
+    with pytest.raises(rec.Problem, match="too small"):
+        rec.choose(d[:1], free=lambda p: 1e8, total=lambda p: 2e8)
     with pytest.raises(rec.Problem, match="No USB disk drive"):
         rec.choose(rec.disks("/dev/root / ext4 rw 0 0", "/hdd/movie"))
     none = "\n".join(l for l in MOUNTS.splitlines() if "/dev/sd" not in l)

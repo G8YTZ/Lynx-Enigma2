@@ -227,6 +227,8 @@ Some repeaters send their transmission over the internet too, through a [Lynx-Ed
 
 Put a USB stick in the box (FAT32, as sticks come, or ext4) and wait a few seconds.
 
+If Lynx says the box can only open a small part of the stick, or cannot open it at all, its format is probably one the box does not read (a stick prepared on a Mac often is). Format it as FAT32 on a computer, or on the box: **MENU, Leave Lynx**, then **Menu, Setup, System, Storage Devices, Device Manager**, highlight the USB stick (check its name and size), **green** (Actions), **Format Storage Device**. This erases the stick. The box formats it as ext4, which a Mac or Windows PC cannot read without extra software; choose FAT32 if you want to play the recordings on a computer.
+
 - **RECORD:** Records what you are watching: on air, an SRT stream or a BATC stream. The Lynx bar shows **REC**, the callsign and the time so far. RECORD again asks whether to stop.
 - **STOP:** Ends the recording and says how long it is.
 - **FILE LIST** (or **PLAY**, or **MENU, Recordings**): The recordings on the stick, newest first. **OK** plays one, with the box's own player: pause, wind and skip as usual. **STOP**, **TV** or **EXIT** goes back to the live picture. **Blue** deletes one.

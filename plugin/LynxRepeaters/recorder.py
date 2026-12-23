@@ -97,11 +97,51 @@ def read_mounts():
         return f.read()
 
 
-def choose(found, free=None):
-    """The disc to record on: the one with most room. Problem if none will do."""
+def total_bytes(path):
+    s = os.statvfs(path)
+    return s.f_blocks * s.f_frsize
+
+
+def read_partitions():
+    try:
+        with open("/proc/partitions") as f:
+            return f.read()
+    except (IOError, OSError):
+        return ""
+
+
+def unopened(partitions_text, mounts_text):
+    """[(device, bytes)] of the USB partitions the box has not mounted,
+    largest first: usually a format it cannot read. A stick prepared on a Mac
+    has a small first partition the box does mount, and that one looks full."""
+    sizes = {}
+    for line in partitions_text.splitlines():
+        f = line.split()
+        if len(f) == 4 and f[2].isdigit() and re.match(r"sd[a-z]+\d*$", f[3]):
+            sizes[f[3]] = int(f[2]) * 1024
+    mounted = set(m[0] for m in _mounts(mounts_text))
+    out = []
+    for name, size in sizes.items():
+        parts = [n for n in sizes if n != name and re.match(re.escape(name) + r"\d+$", n)]
+        if size and not parts and "/dev/" + name not in mounted:
+            out.append(("/dev/" + name, size))
+    return sorted(out, key=lambda x: x[1], reverse=True)
+
+
+def no_disk_text(shut=()):
+    """Why there is nothing to record on: no stick, or one the box cannot open."""
+    if not shut:
+        return NO_DISK
+    return ("The box cannot open this USB stick (%s, %s): it is probably in a format the box does not read. "
+            "Use a FAT32 stick, or format this one, which erases it." % (shut[0][0], size_text(shut[0][1])))
+
+
+def choose(found, free=None, total=None, shut=()):
+    """The disc to record on: the one with most room. Problem if none will do.
+    shut: unopened(), to explain a stick whose main partition is not mounted."""
     if not found:
-        raise Problem(NO_DISK)
-    free = free or free_bytes
+        raise Problem(no_disk_text(shut))
+    free, total = free or free_bytes, total or total_bytes
     usable = []
     for d in found:
         if d["ro"]:
@@ -114,7 +154,17 @@ def choose(found, free=None):
         raise Problem("The USB stick cannot be written to. It may be locked, or need checking on a computer.")
     room, best = max(usable, key=lambda x: x[0])
     if room < START_FREE:
-        raise Problem("The USB stick is full (%s left). Delete some recordings with MENU, Recordings." % size_text(room))
+        size = total(best["path"])
+        log("record: %s at %s (%s): %s free of %s; not opened: %s" % (
+            best["dev"], best["path"], best["fs"], size_text(room), size_text(size), list(shut)))
+        if shut and shut[0][1] > size:
+            raise Problem("The box can only open a small part of this USB stick (%s, %s). It cannot open the main part "
+                          "(%s), probably because of its format. Use a FAT32 stick, or format this one, which erases it."
+                          % (best["path"], size_text(size), size_text(shut[0][1])))
+        if size < 2 * START_FREE:
+            raise Problem("The USB stick at %s is too small to record on: %s in all." % (best["path"], size_text(size)))
+        raise Problem("The USB stick at %s is full: %s free of %s. Delete some recordings with MENU, Recordings, "
+                      "or other files on a computer." % (best["path"], size_text(room), size_text(size)))
     return best
 
 
