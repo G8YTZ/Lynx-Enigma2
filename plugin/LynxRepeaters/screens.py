@@ -250,7 +250,7 @@ def _ppm_pixmaps():
 PPM_PIXMAPS = _ppm_pixmaps()
 PPM_MS = 50                            # the needles move 20 times a second
 POP_MS = 8000                          # a new programme: the bar shows its now and next this long
-CAPTION_MS = 8000                      # a new station on air: its callsign caption this long
+CAPTION_MS = 15000                     # a new station on air: its callsign caption this long (Justin, 23 Dec 2026: 15 s)
 
 
 class DemuxTap(object):
