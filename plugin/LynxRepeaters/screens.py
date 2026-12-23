@@ -954,6 +954,8 @@ class RepeaterList(Screen):
         if rec.active:
             return self._ask_to_stop(_("Recording %s: %s so far. Stop it?") % (
                 rec.entry["call"], recorder.length_text(rec.seconds())), self.stop_recording, stop_first=False)
+        if self._no_disk():
+            return
         w = self.watching
         if not w or self.tuner.busy or self.back_timer.isActive():
             return self._tell(_("Nothing to record yet: watch a repeater or a stream first."))
@@ -973,6 +975,14 @@ class RepeaterList(Screen):
             self.bar.recording_started()
         else:
             self["status"].setText(_("Recording %s: press STOP to end it") % w["call"])
+
+    def _no_disk(self):
+        """Says so when there is nothing to record on or play from."""
+        if recorder.disks(recorder.read_mounts(), _own_record_folder()):
+            return False
+        log("record: no USB disk")
+        self._tell(_(recorder.NO_DISK), 8)
+        return True
 
     def _record_source(self, w):
         """(job, guide events) for what is being watched."""
@@ -995,6 +1005,8 @@ class RepeaterList(Screen):
     def stop_recording(self, quiet=False):
         rec = recorder.get()
         if not rec.active:
+            if not quiet and not self._no_disk():
+                self._tell(_("Nothing is being recorded."), 3)
             return
         call = rec.entry["call"]
         got = rec.stop()
@@ -1058,7 +1070,7 @@ class RepeaterList(Screen):
 
     def recordings(self):
         """FILE LIST, PLAY, or MENU, Recordings."""
-        if self.tuner.busy or self.back_timer.isActive():
+        if self._no_disk() or self.tuner.busy or self.back_timer.isActive():
             return
         self.idle_timer.stop()
         self.session.openWithCallback(self._recording_chosen, LynxRecordings)
@@ -2728,8 +2740,15 @@ def _record_actions(record, stop, files):
     """RECORD, STOP and FILE LIST (or PLAY), as OpenATV names them. STOP is
     taken as ButtonSetupActions has it: the info bar's own name for it,
     timeshiftStop, comes with the TV key too, which must not stop anything."""
+    def key(name, fn):
+        def pressed():
+            log("key: %s" % name)          # a white cross and no line here: the key never reached Lynx
+            fn()
+        return pressed
+    files = key("FILE LIST", files)        # KEY_FILE or KEY_PVR, or KEY_LIST (showMediaPlayer), by remote
     return ActionMap(["InfobarInstantRecord", "ButtonSetupActions", "InfobarActions"],
-                     {"instantRecord": record, "stop": stop, "showMovies": files}, -1)
+                     {"instantRecord": key("RECORD", record), "stop": key("STOP", stop),
+                      "showMovies": files, "showMediaPlayer": files}, -1)
 
 
 def _own_record_folder():
@@ -2844,7 +2863,7 @@ class LynxRecordings(Screen):
             except OSError:
                 pass
         if not found:
-            self["status"].setText(_("No USB stick found."))
+            self["status"].setText(_("No USB disk drive installed"))
         elif not self.rows:
             self["status"].setText(_("No recordings yet: RECORD starts one while you watch.   %s") % ", ".join(room))
         else:

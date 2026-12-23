@@ -46,6 +46,10 @@ ERRORS = "/tmp/lynx-rec.log"
 SIDECARS = (".meta", ".ap", ".sc", ".cuts", ".eit")
 
 
+# Justin's words (23 Dec 2026), for RECORD, STOP and FILE LIST alike
+NO_DISK = "No USB disk drive installed. Put a USB stick in the box and wait a few seconds."
+
+
 class Problem(Exception):
     """Why it cannot record, in words for the viewer."""
 
@@ -96,7 +100,7 @@ def read_mounts():
 def choose(found, free=None):
     """The disc to record on: the one with most room. Problem if none will do."""
     if not found:
-        raise Problem("No USB stick found. Put one in the box, wait a few seconds, and press RECORD again.")
+        raise Problem(NO_DISK)
     free = free or free_bytes
     usable = []
     for d in found:

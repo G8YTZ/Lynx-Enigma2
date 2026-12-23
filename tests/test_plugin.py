@@ -1637,7 +1637,7 @@ def test_record_where():
         rec.choose(d[1:], free=lambda p: 8e9)
     with pytest.raises(rec.Problem, match="full"):
         rec.choose(d, free=lambda p: 1e8)
-    with pytest.raises(rec.Problem, match="No USB stick"):
+    with pytest.raises(rec.Problem, match="No USB disk drive"):
         rec.choose(rec.disks("/dev/root / ext4 rw 0 0", "/hdd/movie"))
     none = "\n".join(l for l in MOUNTS.splitlines() if "/dev/sd" not in l)
     assert [x["path"] for x in rec.disks(none, "/media/net/movie")] == ["/media/net"]
@@ -1792,6 +1792,15 @@ def test_record_keys(monkeypatch):
 
     m = screens._record_actions(lst.record, lst.stop_recording, None)
     assert "showTv" not in m.actions and "timeshiftStop" not in m.actions
+    # No stick: each key says so (Justin, 23 Dec 2026), none is silent
+    said = []
+    lst._tell = lambda text, timeout=5: said.append(text)
+    monkeypatch.setattr(screens.recorder, "read_mounts", lambda: "/dev/root / ext4 rw 0 0")
+    m.actions["instantRecord"]()
+    m.actions["stop"]()
+    lst.recordings()
+    assert len(said) == 3 and all(t.startswith("No USB disk drive installed") for t in said) and not started
+    monkeypatch.setattr(screens.recorder, "read_mounts", lambda: MOUNTS)
     m.actions["instantRecord"]()
     assert started == [("AirJob", "GB3OO", "/media/usb/movie")]
     m.actions["instantRecord"]()
