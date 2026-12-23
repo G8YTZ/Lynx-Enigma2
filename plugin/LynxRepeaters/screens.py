@@ -250,7 +250,7 @@ def _ppm_pixmaps():
 PPM_PIXMAPS = _ppm_pixmaps()
 PPM_MS = 50                            # the needles move 20 times a second
 POP_MS = 8000                          # a new programme: the bar shows its now and next this long
-CAPTION_MS = 8000                      # a new station on air: its callsign caption this long
+CAPTION_MS = 15000                     # a new station on air: its callsign caption this long (Justin, 23 Dec 2026: 15 s)
 
 
 class DemuxTap(object):
@@ -2071,6 +2071,7 @@ class LynxBar(Screen):
         # guide. The bar pops up for a while when the programme changes.
         self.guide_mode, self.guide_line, self.now_key = False, "", None
         self.quiet_since = None           # nothing on now since (guide.follow)
+        self.programme_title = ""         # the last programme on now that was not a station
         self.popped = False
         self.pop_timer, self._popc = _timer(self._pop_end)
         self.onClose.append(self.pop_timer.stop)
@@ -2118,7 +2119,7 @@ class LynxBar(Screen):
         """Now showing something else (or about to)."""
         self.entry, self.notice_text = entry, None
         self.guide_mode, self.guide_line, self.now_key = False, "", None
-        self.quiet_since = None
+        self.quiet_since, self.programme_title = None, ""
         self.txt_told = False             # a new tune: say LynxFax again if it has it
         if entry.get("pending"):
             self.notice_text = _("Tuning...")
@@ -2303,13 +2304,16 @@ class LynxBar(Screen):
             cur = [e for e in events if guide.is_now(e, now)]
             log("guide now: %r (was %r), text %r, pop %s, bar %s" % (
                 self.now_key, was, cur[0].get("short") if cur else None, pop, self.visible))
-        if pop:
-            station = guide.on_air_station(events, now)
-            if station:
-                log("on air now: %s" % station)
-                self.caption.station(station)   # a caption, not the whole bar
-            else:
-                self._pop()
+        station = guide.on_air_station(events, now)
+        title = "" if station else next((e["title"] for e in events if guide.is_now(e, now)), "")
+        if pop and station:
+            log("on air now: %s" % station)
+            self.caption.station(station)   # a caption, not the whole bar
+        elif pop and title != self.programme_title:
+            self._pop()
+        # The same programme again is not news: back after a station, or the
+        # guide flipping between its two parts (the box's log, 23 Dec 2026).
+        self.programme_title = title or self.programme_title
 
     def _epg_hide(self):
         self._epg_badge(False)

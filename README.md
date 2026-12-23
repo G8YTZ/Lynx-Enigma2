@@ -234,6 +234,7 @@ rm -rf /usr/lib/enigma2/python/Plugins/Extensions/LynxRepeaters; /sbin/init 4; s
 - **Level:** In dBm on the line below. Uncalibrated, so good for comparing antenna positions; below about -77 dBm the tuner cannot tell any lower, and the margin is the better guide.
 - **CH+ and CH-** (or up and down): The next or previous repeater in the list, by the same route (on air or stream). Keep pressing to scroll; each press moves straight on.
 - **OK:** Steps through the bar, then **now and next** in place of its second line, then hidden. Without a guide, it just hides and shows the bar. A hidden bar comes up by itself for 8 seconds when a new programme of five minutes or more starts.
+- **Who's on:** Where a repeater running Lynx-Tx puts the incoming station in its guide, the callsign and first name appear on the picture for 15 seconds when a station comes on, whether or not the bar is showing.
 - **Left and right:** The repeater's other programmes, when it sends more than one; the bar shows "programme 1/2".
 - **The badges:** What the repeater is sending, on the top line:
   - **LynxFax** (red): It sends teletext: press red or TEXT. A hidden bar also comes up once to tell you.

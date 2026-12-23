@@ -1140,6 +1140,37 @@ def test_on_air_station_caption():
     assert guide.on_air_station([], t) == ""
 
 
+def test_station_caption_with_the_bar_hidden(monkeypatch):
+    """The callsign caption shows over the picture whether the Lynx bar is
+    up or hidden (Justin, 23 Dec 2026), and leaves the bar as it was."""
+    from unittest import mock
+    screens, _ttx, _map = _load_screens(monkeypatch)
+    guide = screens.guide
+    now = int(time.time())
+    sched = [guide.event(1, now - 600, 3600, "Morse Lessons 19-21")]
+    station = [guide.event(2, now - 5, 300, "G8YTZ Justin", "Live on GB3JT")]
+    for visible in (False, True):
+        bar = mock.MagicMock()
+        bar.entry, bar.visible, bar.now_key, bar.quiet_since = {}, visible, None, None
+        bar.programme_title = ""
+        for events in (sched, station, station):
+            monkeypatch.setattr(guide, "from_live", lambda service: events)
+            screens.LynxBar._guide(bar, None)
+        bar.caption.station.assert_called_once_with("G8YTZ Justin")
+        assert not bar._pop.called and bar.visible is visible
+        # The same programme back after the station, and its other part (the
+        # guide can flip between them): no pop. A different one pops.
+        rest = [guide.event(3, now - 2, 2000, "Morse Lessons 19-21")]
+        for events in (rest, sched, rest):
+            monkeypatch.setattr(guide, "from_live", lambda service: events)
+            screens.LynxBar._guide(bar, None)
+        assert not bar._pop.called
+        other = [guide.event(4, now - 1, 2000, "Surround Sound Test")]
+        monkeypatch.setattr(guide, "from_live", lambda service: other)
+        screens.LynxBar._guide(bar, None)
+        bar._pop.assert_called_once_with()
+
+
 def test_no_pop_for_carousel_stills():
     """A still on the carousel (30 s) does not pop the bar; a programme does."""
     from LynxRepeaters import guide
