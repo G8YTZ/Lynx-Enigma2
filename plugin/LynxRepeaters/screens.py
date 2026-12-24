@@ -71,10 +71,10 @@ cfg.streams = ConfigYesNo(default=True)
 # Every BATC stream at the end of the list, members' and offline ones too
 # (Justin, 23 Oct 2026), not only repeaters that stream.
 cfg.all_streams = ConfigYesNo(default=False)
-# The remote receivers' hub, "host" or "host:port" (Justin, 22 Dec 2026). Not
-# in Lynx itself, by his rule for the hub's address: typed here, or taken from
-# a preset for one of its receivers.
-cfg.rx_hub = ConfigText(default="", fixed_size=False)
+# The remote receivers' hub, "host" or "host:port" (Justin, 22 Dec 2026): the
+# BATC's by default (24 Dec 2026), empty for none. A box that never had one
+# set has nothing saved, so it takes the default with the update.
+cfg.rx_hub = ConfigText(default=remote.DEFAULT_HUB, fixed_size=False)
 cfg.player = ConfigSelection(default="auto", choices=[
     ("auto", _("Automatic (gstplayer, then exteplayer3)")),
     ("exteplayer3", _("exteplayer3 (ServiceApp)")),

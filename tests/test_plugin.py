@@ -1438,8 +1438,13 @@ def _hub_messages(*rx):
 
 
 def test_remote_hub_address():
-    """The hub is typed in Settings, or learned from a receiver's preset."""
-    from LynxRepeaters import remote
+    """The BATC's hub is built in; another is typed in Settings, or learned
+    from a receiver's preset."""
+    from LynxRepeaters import remote, screens
+    assert remote.parse_hub(remote.DEFAULT_HUB) == ("172.239.118.160", 9900)
+    # The box's Config is a stand-in here, so read that the setting starts with it.
+    src = open(screens.__file__.replace(".pyc", ".py"), "rb").read().decode("utf-8")
+    assert "cfg.rx_hub = ConfigText(default=remote.DEFAULT_HUB" in src
     assert remote.parse_hub(" hub.example.org ") == ("hub.example.org", 9900)
     assert remote.parse_hub("srt://hub.example.org:9000/") == ("hub.example.org", 9000)
     for bad in ("", None, "hub example", "hub:99999", "hub:0", "rtmp://hub", "hub;reboot"):

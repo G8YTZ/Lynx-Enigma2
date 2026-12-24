@@ -16,8 +16,10 @@ short JSON message per receiver and no video, so a new receiver appears by
 itself and checking costs the hub next to nothing. A hub too old to know it
 refuses the connection.
 
-The hub's address is not in Lynx: it is typed in Settings, or taken from a
-preset for one of the hub's receivers (srt://HOST:PORT?streamid=read:rx-...).
+The BATC hub is built in (Justin, 24 Dec 2026), so the section is there on
+every box with nothing to type. Another hub can be typed in Settings; with the
+setting emptied, one is taken from a preset for one of its receivers
+(srt://HOST:PORT?streamid=read:rx-...), if there is one.
 
 No Enigma2 imports here, so it tests on any PC.
 """
@@ -35,6 +37,8 @@ from . import repeaters, srt
 
 LIST_ID = "list:receivers"
 DEFAULT_PORT = 9900
+# The BATC hub. Its number, not a name: the same one its receivers call.
+DEFAULT_HUB = "172.239.118.160:9900"
 MAX_RECEIVERS = 64
 READ_S = 4.0
 _HUB = re.compile(r"^(?:srt://)?([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?/?$")
