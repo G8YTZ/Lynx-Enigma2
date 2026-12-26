@@ -2524,6 +2524,13 @@ class LynxBar(Screen):
             seen = self.meter.sound_info()
         codec = live or seen.get("codec")
         channels = seen.get("channels") if seen.get("codec") == codec else None
+        if self.entry.get("via_srt") or self.entry.get("via_stream"):
+            # On a stream, the codec only (Justin, 26 Dec 2026): the channels
+            # came from the last read ahead, not live (no demux tap on a
+            # stream, and the box's decoder does not say), so Lynx-Tx going
+            # from 2.0 to 5.1 left the badge saying 2.0. Back when a stream
+            # gets a live tap (it would bring the PPM too).
+            channels = None
         self._snd_badge(sound.label(codec, channels))
 
     def _snd_badge(self, text):
