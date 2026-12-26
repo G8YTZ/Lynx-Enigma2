@@ -51,15 +51,16 @@ WORK=/tmp/lynx-install.$$
 # with the box's own player for streams.
 if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
     echo "Lynx: making sure the stream players are installed"
-    opkg update >/dev/null 2>&1 || true
+    OPKG_LOG=/tmp/lynx-opkg.log
+    opkg update >"$OPKG_LOG" 2>&1 || true
     # The DVB media sink hands gstplayer's picture and sound to the box's
     # decoder: without it a stream plays with no picture (a new box, 13 Nov 2026).
     opkg install enigma2-plugin-systemplugins-serviceapp gstplayer exteplayer3 \
-        gstreamer1.0-plugin-dvbmediasink >/dev/null 2>&1 || true
+        gstreamer1.0-plugin-dvbmediasink >>"$OPKG_LOG" 2>&1 || true
     # SRT for repeaters' Lynx-Edge streams (6 Dec 2026): the GStreamer plugin
     # brings libsrt, which Lynx also uses to see whether a stream is live.
     # On its own line, so an image without it still gets the players.
-    opkg install gstreamer1.0-plugins-bad-srt >/dev/null 2>&1 || true
+    opkg install gstreamer1.0-plugins-bad-srt >>"$OPKG_LOG" 2>&1 || true
     # mkfs.vfat, for Settings, Format USB stick (23 Dec 2026).
     opkg install dosfstools >/dev/null 2>&1 || true
 fi
@@ -116,14 +117,22 @@ if [ -z "$PLAYERS_OK" ]; then
     echo ""
     echo "************************************************************"
     echo "  Lynx is installed, but the stream players did not install."
-    echo "  BATC streams may play with no picture. To fix, run:"
+    echo "  BATC and SRT streams may not play. To fix, run:"
     echo ""
     echo "    opkg update"
     echo "    opkg install enigma2-plugin-systemplugins-serviceapp \\"
-    echo "        gstplayer exteplayer3 gstreamer1.0-plugin-dvbmediasink"
+    echo "        gstplayer exteplayer3 gstreamer1.0-plugin-dvbmediasink \\"
+    echo "        gstreamer1.0-plugins-bad-srt"
     echo ""
     echo "  then run this installer again."
     echo "************************************************************"
+    if [ -s /tmp/lynx-opkg.log ]; then
+        # What opkg said, so the cause shows (Ian's SF8008, 26 Dec 2026:
+        # the warning alone did not say why).
+        echo ""
+        echo "  opkg said (all of it in /tmp/lynx-opkg.log):"
+        grep -iE "error|unknown|not found|cannot|failed|collect" /tmp/lynx-opkg.log | tail -12 | sed 's/^/    /'
+    fi
     echo ""
 fi
 
