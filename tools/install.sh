@@ -53,22 +53,37 @@ if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
     echo "Lynx: making sure the stream players are installed"
     OPKG_LOG=/tmp/lynx-opkg.log
     opkg update >"$OPKG_LOG" 2>&1 || true
+    # One package at a time, so one the feed cannot supply does not stop the
+    # rest (Ian's SF8008 on OpenATV 8.0.1, 26 Dec 2026: the feed listed
+    # gstplayer2 but would not serve it, and nothing else went on).
     # The DVB media sink hands gstplayer's picture and sound to the box's
     # decoder: without it a stream plays with no picture (a new box, 13 Nov 2026).
-    opkg install enigma2-plugin-systemplugins-serviceapp gstplayer exteplayer3 \
-        gstreamer1.0-plugin-dvbmediasink >>"$OPKG_LOG" 2>&1 || true
     # SRT for repeaters' Lynx-Edge streams (6 Dec 2026): the GStreamer plugin
     # brings libsrt, which Lynx also uses to see whether a stream is live.
-    # On its own line, so an image without it still gets the players.
-    opkg install gstreamer1.0-plugins-bad-srt >>"$OPKG_LOG" 2>&1 || true
+    for p in exteplayer3 gstplayer gstreamer1.0-plugin-dvbmediasink \
+             gstreamer1.0-plugins-bad-srt enigma2-plugin-systemplugins-serviceapp; do
+        opkg install "$p" >>"$OPKG_LOG" 2>&1 || true
+    done
+    # ServiceApp needs both players by its package, but works with either.
+    # If one is missing from the feed, put ServiceApp on without it.
+    if ! opkg list-installed 2>/dev/null | grep -q "^enigma2-plugin-systemplugins-serviceapp "; then
+        if opkg list-installed 2>/dev/null | grep -qE "^(exteplayer3|gstplayer2?) "; then
+            echo "Lynx: installing ServiceApp without the player the feed lacks"
+            opkg install --nodeps enigma2-plugin-systemplugins-serviceapp >>"$OPKG_LOG" 2>&1 || true
+        fi
+    fi
     # mkfs.vfat, for Settings, Format USB stick (23 Dec 2026).
     opkg install dosfstools >/dev/null 2>&1 || true
 fi
 PLAYERS_OK=1
 if [ -z "$LYNX_NO_PLAYERS" ] && command -v opkg >/dev/null 2>&1; then
-    for p in enigma2-plugin-systemplugins-serviceapp gstplayer exteplayer3; do
-        opkg list-installed 2>/dev/null | grep -q "^$p " || PLAYERS_OK=""
+    MISSING=""
+    for p in enigma2-plugin-systemplugins-serviceapp exteplayer3 gstreamer1.0-plugins-bad-srt; do
+        opkg list-installed 2>/dev/null | grep -q "^$p " || MISSING="$MISSING $p"
     done
+    # gstplayer comes as gstplayer or gstplayer2, depending on the image.
+    opkg list-installed 2>/dev/null | grep -qE "^gstplayer2? " || MISSING="$MISSING gstplayer"
+    [ -n "$MISSING" ] && PLAYERS_OK=""
     if command -v gst-inspect-1.0 >/dev/null 2>&1; then
         gst-inspect-1.0 dvbvideosink >/dev/null 2>&1 || PLAYERS_OK=""
     fi
@@ -116,7 +131,8 @@ fi
 if [ -z "$PLAYERS_OK" ]; then
     echo ""
     echo "************************************************************"
-    echo "  Lynx is installed, but the stream players did not install."
+    echo "  Lynx is installed, but some of the stream players did not."
+    echo "  Missing:${MISSING:- the DVB media sink}"
     echo "  BATC and SRT streams may not play. To fix, run:"
     echo ""
     echo "    opkg update"
@@ -124,7 +140,8 @@ if [ -z "$PLAYERS_OK" ]; then
     echo "        gstplayer exteplayer3 gstreamer1.0-plugin-dvbmediasink \\"
     echo "        gstreamer1.0-plugins-bad-srt"
     echo ""
-    echo "  then run this installer again."
+    echo "  then run this installer again. If opkg says a package \"is not"
+    echo "  available\", the image's own feed lacks it: try again in a day or two."
     echo "************************************************************"
     if [ -s /tmp/lynx-opkg.log ]; then
         # What opkg said, so the cause shows (Ian's SF8008, 26 Dec 2026:
