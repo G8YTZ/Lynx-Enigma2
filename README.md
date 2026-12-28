@@ -51,19 +51,19 @@ Then note the box's address: **Menu, Setup, System, Network** (such as 192.168.0
 
 On a multiboot box such as the H11S, OpenATV 8 goes in a spare slot, so the image the box came with stays as it was: your way back.
 
-**With a USB stick in the box:** **Menu, Setup, Software Management, Flash online**, the newest OpenATV 8 build for your box, then a free slot. Without a stick or disc it says "could not find suitable media"; then use a computer, as follows. The commands are the same on a Mac and on Windows.
+**With a USB stick in the box:** **Menu, Setup, Software Management, Flash online**, the newest OpenATV **8.0** build for your box (not 8.1, which is a beta), then a free slot. Without a stick or disc it says "could not find suitable media"; then use a computer, as follows. The commands are the same on a Mac and on Windows.
 
    **a. Open a command window.**
    - **Mac:** Open **Terminal** (Applications, Utilities).
    - **Windows 10 or 11:** Open **PowerShell** (type PowerShell in the Start menu).
 
    **b. Find two more things:**
-   - **A free slot:** On the box, **Menu, Standby / Restart, Multiboot Image Selector** lists what is in each slot. Pick an empty one (2, 3 or 4). Never the slot with the image the box came with: that is your way back.
-   - **The image's address:** In a browser, open [images.mynonpublic.com/openatv](https://images.mynonpublic.com/openatv/), choose your box (zgemmah11s for the H11S), then the newest **8.x** `_multi.zip`, and copy its link. On 26 October 2026 that was `https://images.mynonpublic.com/openatv/8.0/zgemmah11s/openatv-8.0.1-zgemmah11s-20261026_multi.zip`.
+   - **A free slot:** On the box, **Menu, Standby / Restart, Multiboot Image Selector** lists what is in each slot. Pick an empty one (2, 3 or 4). Some images show only the slots in use and do not mention the empty ones: If yours lists 1 and 5, as a new H11S may, then 2 is free. Never the slot with the image the box came with: that is your way back.
+   - **The image's address:** In a browser, open [images.mynonpublic.com/openatv](https://images.mynonpublic.com/openatv/), choose your box (zgemmah11s for the H11S), then the newest **8.0** `_multi.zip` (not one with `beta` in its name), and copy its link. On 26 October 2026 that was `https://images.mynonpublic.com/openatv/8.0/zgemmah11s/openatv-8.0.1-zgemmah11s-20261026_multi.zip`.
 
      Or, on a Mac, let Terminal find the newest one for you (for another box, put its name in place of zgemmah11s):
      ```
-     curl -sL https://images.mynonpublic.com/openatv/json/zgemmah11s | tr ',' '\n' | grep -o 'https[^"]*openatv-8[^"]*_multi.zip' | sed 's#\\##g' | sort | tail -1
+     curl -sL https://images.mynonpublic.com/openatv/json/zgemmah11s | tr ',' '\n' | grep -o 'https[^"]*openatv-8[^"]*_multi.zip' | sed 's#\\##g' | grep -vi beta | sort | tail -1
      ```
 
    **c. Let the box download the image.** Type this as one line, with your box's address and the image's address in place of the examples (the box fetches the image itself; nothing is saved on your computer):
@@ -103,6 +103,7 @@ OpenATV's MetrixHD skin draws its menus at 1280x720 out of the box, so the Lynx 
 1. **Menu, Plugins, MyMetrixLite** (MetrixHD's own settings), then **Other settings**.
 2. Set **EHD** (Enhanced HD) to **Full HD**. Leave "advanced picon scaling" at No.
 3. Press **green**. MetrixHD rebuilds its pictures, which takes a few minutes.
+4. When it has finished, **restart the GUI** (Menu, Standby / Restart, Restart GUI). Until you do, the menus may be small and not fill the screen: Nothing is wrong, the new skin is just not loaded yet.
 
 **Give it 30 minutes and do not switch the box off meanwhile**: it is rebuilding every picture in the skin. Our box then sat on "Processing" for over an hour although the job was long done. If it is still there after 30 minutes, restart the GUI (Menu, Standby / Restart, Restart GUI, or over SSH `wget -qO- "http://127.0.0.1/api/powerstate?newstate=3"`). To check it worked: `cat /sys/class/graphics/fb0/virtual_size` on the box should say `1920,2160` (it says `1280,1440` at 720).
 
@@ -161,6 +162,32 @@ Then press **green** to save. The list is sorted from your locator, and Lynx is 
 **Before you watch on air, check the tuner once more.** Lynx's settings do not include it: it is the box's own setting. **Menu, Setup, Tuner Configuration, Tuner A**: **Simple**, **Single** and a satellite, then save (see [step 4](#step-4-check-the-tuner)). If it is not set, Lynx says "No tuner set up" instead of tuning.
 
 **From a PC instead** (for working on Lynx itself): clone this repository, or download it with GitHub's **Code, Download ZIP**, and from its folder run `tools/deploy.sh <box address>`. That copies your copy of Lynx to the box and restarts the GUI.
+
+## Copying your settings to another box
+
+Setting up a second box? Install OpenATV 8 and Lynx on it as above, open Lynx once and save its settings, then bring yours across from the first. On a Mac or Linux computer, in Terminal, put your own two addresses in the first line (OLD is the box you copy from):
+```
+OLD=192.168.0.80; NEW=192.168.0.81
+```
+Then one at a time, in the same window:
+```
+ssh root@$OLD "grep '^config\.plugins\.lynxrepeaters\.' /etc/enigma2/settings | grep -vE 'dolby_set|rx_hub'" > ~/lynx-new.txt; cat ~/lynx-new.txt
+```
+It should list your settings, your locator among them. **If it shows nothing, stop there.** Next, stop the new box's GUI (the picture goes) and keep a copy of its settings:
+```
+ssh root@$NEW 'init 4; sleep 5; cp /etc/enigma2/settings /etc/enigma2/settings.before'
+```
+Your presets and hidden chat names:
+```
+ssh root@$OLD 'cd /etc/enigma2 && tar cf - lynx_*.json' | ssh root@$NEW 'tar xvf - -C /etc/enigma2'
+```
+The settings, and start the GUI again:
+```
+ssh root@$NEW 'cd /etc/enigma2 && (grep -v "^config\.plugins\.lynxrepeaters\." settings.before; grep "^config\.plugins\.lynxrepeaters\.dolby_set=" settings.before; cat) > settings; init 3' < ~/lynx-new.txt
+```
+- **Check the LNB supply** before you connect an antenna: It is now the same as on the first box.
+- **The tuner, the skin and the box's own settings are not copied:** Set those in the steps above.
+- **To go back:** `ssh root@$NEW 'init 4; sleep 5; cp /etc/enigma2/settings.before /etc/enigma2/settings; init 3'`
 
 ## 3. Updating
 
