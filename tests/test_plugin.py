@@ -2389,3 +2389,9 @@ def test_tuner_check_reads_and_describes():
     r.update(status=0x1F, cnr=18600)
     assert "LOCKED" in t.describe(r) and t.describe(r).endswith("MER 18.6 dB")
     assert t.describe(None).startswith("asleep")
+    # Nobody holds the tuner: what it was last given is not a tune
+    idle = "idle, nothing is tuning (last given 1322.000 MHz, 2000 kS/s, DVB-S2)"
+    assert t.describe(r, used=False) == idle
+    r.update(status=0, strength=None, cnr=None, why="EAGAIN")
+    assert t.describe(r) == idle
+    assert t.describe(dict(r, why="ERANGE")).endswith("no lock, level not given (ERANGE)")

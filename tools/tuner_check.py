@@ -11,10 +11,15 @@ channel is locked and playing, so they say nothing about a tune that fails.
 
 It opens the tuner read only, beside Enigma2: it cannot tune, or change the
 LNB supply. Frequencies are what arrives at the socket: 1322 MHz reads 1322.
+
+The kernel remembers the last tune after the tuner is let go, so a tuner
+nobody holds is reported as idle, with what it was last given (Justin's first
+trial, 29 Dec 2026, showed one such for 39 s as if it were a tune).
 """
 from __future__ import absolute_import, division, print_function
 
 import ctypes
+import errno
 import fcntl
 import glob
 import os
@@ -110,8 +115,21 @@ def dbm_from_strength(strength):
     return -gain / 100.0 + 2.79
 
 
+def in_use(path):
+    """Whether another program (Enigma2) has the tuner open."""
+    for link in glob.glob("/proc/[0-9]*/fd/*"):
+        if link.split("/")[2] == str(os.getpid()):
+            continue
+        try:
+            if os.readlink(link) == path:
+                return True
+        except (IOError, OSError):
+            pass
+    return False
+
+
 def read(fd):
-    """What the tuner says now, or None when it is asleep or will not answer."""
+    """What the tuner says now, or None when it will not answer."""
     status = ctypes.c_uint32()
     try:
         fcntl.ioctl(fd, FE_READ_STATUS, status)
@@ -120,30 +138,33 @@ def read(fd):
     out = {"status": status.value, "khz": number(fd, DTV_FREQUENCY), "sr": number(fd, DTV_SYMBOL_RATE),
            "system": number(fd, DTV_DELIVERY_SYSTEM)}
     level = stats(fd, DTV_STAT_SIGNAL_STRENGTH)
-    strength = level.get(SCALE_RELATIVE)
+    strength, out["why"] = level.get(SCALE_RELATIVE), None
     if not strength:
         raw = ctypes.c_uint16()
         try:
             fcntl.ioctl(fd, FE_READ_SIGNAL_STRENGTH, raw)
             strength = raw.value
-        except (IOError, OSError):
-            strength = None
+        except (IOError, OSError) as e:
+            strength, out["why"] = None, errno.errorcode.get(e.errno, str(e.errno))
     out["strength"], out["dbm"] = strength, level.get(SCALE_DECIBEL)
     out["cnr"] = stats(fd, DTV_STAT_CNR).get(SCALE_DECIBEL)
     return out
 
 
-def describe(r, rs6060=True):
+def describe(r, rs6060=True, used=True):
     if r is None:
-        return "asleep (nothing is using the tuner)"
+        return "asleep: the tuner does not answer"
     if not r["khz"]:
         return "not tuned yet"
+    if not used or r.get("why") == "EAGAIN":     # EAGAIN: the kernel has no tune running
+        return "idle, nothing is tuning (last given %.3f MHz, %g kS/s, %s)" % (
+            r["khz"] / 1000.0, (r["sr"] or 0) / 1000.0, SYSTEMS.get(r["system"], "system %s" % r["system"]))
     lock = ("LOCKED" if r["status"] & HAS_LOCK else
             "no lock, but some signal seen" if r["status"] & (HAS_SIGNAL | HAS_CARRIER) else "no lock")
     parts = ["%.3f MHz" % (r["khz"] / 1000.0), "%g kS/s" % ((r["sr"] or 0) / 1000.0),
              SYSTEMS.get(r["system"], "system %s" % r["system"]), lock]
     dbm = r["dbm"] / 1000.0 if r["dbm"] else (dbm_from_strength(r["strength"]) if rs6060 and r["strength"] else None)
-    parts.append("level " + ("not given" if r["strength"] is None and dbm is None else
+    parts.append("level " + ("not given (%s)" % r.get("why") if r["strength"] is None and dbm is None else
                              "%s (strength %s of 65535)" % ("about %.0f dBm" % dbm if dbm is not None else "very low",
                                                             r["strength"])))
     if r["cnr"] and r["status"] & HAS_LOCK:
@@ -180,12 +201,16 @@ def main(seconds=120):
         print("No tuner could be opened.")
         return 1
     print("Watching for %d seconds. Now choose the repeater in Lynx." % seconds)
+    idle = {}
     try:
         end = time.time() + seconds
         while time.time() < end:
             for path, fd in tuners:
-                print("%s %s: %s" % (time.strftime("%H:%M:%S"), path.split("/dev/dvb/")[1],
-                                     describe(read(fd), is_rs6060)))
+                text = describe(read(fd), is_rs6060, in_use(path))
+                # An idle tuner is said once; a tune, every second.
+                if idle.get(path) != text:
+                    print("%s %s: %s" % (time.strftime("%H:%M:%S"), path.split("/dev/dvb/")[1], text))
+                idle[path] = text if text.startswith(("idle", "asleep", "not tuned")) else None
             sys.stdout.flush()
             time.sleep(1)
     except KeyboardInterrupt:
