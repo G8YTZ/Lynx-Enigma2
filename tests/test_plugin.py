@@ -2371,3 +2371,21 @@ def test_recording_sample_starts_on_a_packet(tmp_path):
         d = rec.sample(path, part, 188 * 10)
         assert d[:1] == b"\x47" and d[188:189] == b"\x47" and len(d) >= 188 * 9
 
+
+
+def test_tuner_check_reads_and_describes():
+    import ctypes
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "tuner_check.py")
+    spec = importlib.util.spec_from_file_location("tuner_check", path)
+    t = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(t)
+    # As linux/dvb/frontend.h lays them out (the union starts at 16, the statistics are packed)
+    assert t.Property.u.offset == 16 and ctypes.sizeof(t._Stats) == 37
+    assert ctypes.sizeof(t.Property) == (76 if ctypes.sizeof(ctypes.c_void_p) == 8 else 72)
+    r = dict(status=0, khz=1322000, sr=2000000, system=6, strength=56 * 656, dbm=None, cnr=None)
+    assert t.describe(r) == ("1322.000 MHz, 2000 kS/s, DVB-S2, no lock, "
+                             "level about -65 dBm (strength 36736 of 65535)")
+    r.update(status=0x1F, cnr=18600)
+    assert "LOCKED" in t.describe(r) and t.describe(r).endswith("MER 18.6 dB")
+    assert t.describe(None).startswith("asleep")
